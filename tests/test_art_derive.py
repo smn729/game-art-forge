@@ -30,6 +30,7 @@ import art_derive        # noqa: E402
 import art_fit           # noqa: E402
 import art_assets        # noqa: E402
 import art_review        # noqa: E402
+import art_screen        # noqa: E402
 import art_spec          # noqa: E402
 
 FAILS = []
@@ -435,13 +436,135 @@ def t18_dispatch_ready(tmp: str) -> None:
           repr(forge3["style_anchor"]))
 
 
+def t19_screens(tmp: str) -> None:
+    print("T19 界面推导：恒定 main + 源码证据驱动")
+    root = os.path.join(tmp, "t19")
+    make_game(root, project_text='[display]\nwindow/size/viewport_width=360\n'
+                                'window/size/viewport_height=640\n')
+    # 无 .gd 源码 → 只有 main
+    brief = art_derive.derive(root)
+    doc = art_screen.derive_screens(brief, root)
+    ids = [s["id"] for s in doc["screens"]]
+    check("没玩法证据时只建 main", ids == ["main"], repr(ids))
+
+    # 源码里出现 score/pause/gameover → 四个界面
+    os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+    io.open(os.path.join(root, "scripts", "main.gd"), "w", encoding="utf-8").write(
+        "var score := 0\nvar hp := 100\nfunc _pause():\n\tpass\n"
+        "func game_over():\n\tpass\n")
+    brief = art_derive.derive(root)
+    doc = art_screen.derive_screens(brief, root)
+    ids = [s["id"] for s in doc["screens"]]
+    check("有 score/pause/gameover 源码时建 4 个界面",
+          ids == ["main", "hud", "pause", "gameover"], repr(ids))
+    check("hud 是 CanvasLayer 且层级在 main 之上",
+          doc["screens"][1]["root"] == "CanvasLayer" and doc["screens"][1]["layer"] >= 1)
+    check("pause/gameover 默认隐藏",
+          all(s.get("initially_hidden") for s in doc["screens"] if s["id"] in ("pause", "gameover")))
+    check("main 根是 Control", doc["screens"][0]["root"] == "Control")
+    check("main 引用参考分辨率", doc["reference_res"] == [360, 640], repr(doc["reference_res"]))
+
+
+def t20_tscn(tmp: str) -> None:
+    print("T20 .tscn 生成：确定性、变体名同源、类型白名单")
+    root = os.path.join(tmp, "t20")
+    make_game(root, project_text='[display]\nwindow/size/viewport_width=360\n'
+                                'window/size/viewport_height=640\n')
+    os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+    io.open(os.path.join(root, "scripts", "main.gd"), "w", encoding="utf-8").write(
+        "var score := 0\nfunc game_over():\n\tpass\n")
+    brief = art_derive.derive(root)
+    plan = art_spec.build_spec(brief, root)
+    doc = art_screen.derive_screens(brief, root)
+    main = [s for s in doc["screens"] if s["id"] == "main"][0]
+
+    first = art_screen.generate_tscn(main, plan)
+    second = art_screen.generate_tscn(main, plan)
+    check("同输入生成字节一致", first == second)
+    check("带 Theme 外链", 'path="res://ui/theme.tres"' in first, first[:80])
+    check("标题用 label.title 的变体",
+          'theme_type_variation = &"UiLabelTitle"' in first)
+    check("主按钮用 button.primary 的变体",
+          'theme_type_variation = &"UiButtonPrimary"' in first)
+    check("主按钮写了最小尺寸", "custom_minimum_size = Vector2(" in first)
+    check("根节点挂了主题", "theme = ExtResource(\"1_theme\")" in first)
+
+    # 变体名必须与 ui_theme_build 同源，否则主题静默回落基础类
+    import ui_theme_build
+    for cid in ("panel.default", "label.title", "button.primary", "progress.default"):
+        check("变体名同源 %s" % cid,
+              art_screen.variation(cid) == "Ui" + ui_theme_build.pascal_id(cid))
+
+    for screen in doc["screens"]:
+        text = art_screen.generate_tscn(screen, plan)
+        bad = [n["type"] for n in screen["nodes"] if n["type"] not in art_screen.ALLOWED_TYPES]
+        check("%s 节点类型都在白名单" % screen["id"], not bad, repr(bad))
+        check("%s 以 gd_scene 开头" % screen["id"], text.startswith("[gd_scene"))
+
+
+def t21_screen_gate(tmp: str) -> None:
+    print("T21 结构闸门 + 自指不漂移")
+    root = os.path.join(tmp, "t21")
+    make_game(root, project_text='[display]\nwindow/size/viewport_width=360\n'
+                                'window/size/viewport_height=640\n')
+    os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+    io.open(os.path.join(root, "scripts", "main.gd"), "w", encoding="utf-8").write(
+        "var score := 0\n")
+    brief = art_derive.derive(root)
+    plan = art_spec.build_spec(brief, root)
+    doc = art_screen.derive_screens(brief, root)
+
+    rep = art_screen.gate_screens(doc, plan)
+    check("正常结构 PASS", rep["verdict"] == "PASS", repr(rep["problems"]))
+
+    # 未知节点类型
+    broken = json.loads(json.dumps(doc))
+    broken["screens"][0]["nodes"][0]["type"] = "Sprite2D"
+    rep2 = art_screen.gate_screens(broken, plan)
+    check("未知类型 → HARD", rep2["verdict"] == "HARD_FAIL"
+          and any("不在白名单" in p for p in rep2["problems"]), repr(rep2["problems"]))
+
+    # 引用不存在的组件
+    broken2 = json.loads(json.dumps(doc))
+    broken2["screens"][0]["nodes"][0]["component"] = "label.nope"
+    rep3 = art_screen.gate_screens(broken2, plan)
+    check("未知组件 → HARD", any("不存在的组件" in p for p in rep3["problems"]),
+          repr(rep3["problems"]))
+
+    # 可点太矮
+    broken3 = json.loads(json.dumps(doc))
+    short_plan = json.loads(json.dumps(plan))
+    for comp in short_plan["components"]:
+        if comp["id"] == "button.primary":
+            comp["size"] = [144, 8]
+    rep4 = art_screen.gate_screens(broken3, short_plan)
+    check("可点高度不足 → HARD", any("min_target" in p for p in rep4["problems"]),
+          repr(rep4["problems"]))
+
+    # 自指：写出的 .tscn 被 art_derive 读回会导致推导漂移
+    for screen in doc["screens"]:
+        path = os.path.join(root, screen["scene_rel"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        io.open(path, "w", encoding="utf-8").write(art_screen.generate_tscn(screen, plan))
+    marker = os.path.join(root, art_screen.SCENE_DIR, art_derive.GENERATED_MARKER)
+    io.open(marker, "w", encoding="utf-8").write("x")
+    brief2 = art_derive.derive(root)
+    check("生成目录打了标记后不再当输入",
+          not any("scenes/ui" in str(s) for s in (brief2.get("ui") or {}).get("screens") or []),
+          repr((brief2.get("ui") or {}).get("screens")))
+    doc2 = art_screen.derive_screens(brief2, root)
+    check("二次推导结构稳定",
+          [s["id"] for s in doc2["screens"]] == [s["id"] for s in doc["screens"]])
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
         for fn in (t1_determinism, t2_roles, t3_contrast, t4_explicit, t5_geometry,
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
-                   t16_kind_map, t17_missing_only, t18_dispatch_ready):
+                   t16_kind_map, t17_missing_only, t18_dispatch_ready,
+                   t19_screens, t20_tscn, t21_screen_gate):
             fn(tmp)
             print()
     if FAILS:
@@ -449,7 +572,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（18 组全部通过）")
+    print("RESULT: PASS（21 组全部通过）")
     return 0
 
 

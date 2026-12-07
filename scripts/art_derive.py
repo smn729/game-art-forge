@@ -89,6 +89,10 @@ EXTRA_COMPONENTS = (
      "component": {"id": "button.icon-pause", "kind": "button", "variant": "ghost"}},
 )
 
+# game-art-forge 生成目录的标记文件：带它的目录一律不当输入。
+# 否则本技能产出的 .tscn 会喂回 _find_tscn，推导结果每跑一次都不一样（实测踩过）。
+GENERATED_MARKER = ".art-forge-generated"
+
 SPRITE_DIRS = (os.path.join("assets", "sprites"),
                os.path.join("assets", "characters"),
                os.path.join("assets", "items"))
@@ -131,6 +135,9 @@ def _find_tscn(game_dir: str, limit: int = 200) -> list:
     out = []
     for root, dirs, files in os.walk(game_dir):
         dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
+        if GENERATED_MARKER in files:
+            dirs[:] = []          # 我们自己的产物目录：不深入
+            continue
         for name in sorted(files):
             if name.endswith(".tscn"):
                 rel = os.path.relpath(os.path.join(root, name), game_dir)
@@ -543,6 +550,9 @@ def _code_built_ui(game_dir: str, limit: int = 400) -> dict:
     files = []
     for root, dirs, names in os.walk(game_dir):
         dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
+        if GENERATED_MARKER in names:
+            dirs[:] = []
+            continue
         for name in sorted(names):
             if not name.endswith(".gd"):
                 continue

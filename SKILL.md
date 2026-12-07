@@ -13,6 +13,7 @@ game-art-forge（本项目）
   ├─ spec     art-brief ──→ design/ui-spec.json         UI 规格（可人工编辑）
   ├─ theme    ui-spec   ──→ ui/theme.tres               Godot 主题（字节确定）
   ├─ fit      Godot 实测 → design/ui-spec.json          按实际文本宽度回填几何（闭环）
+  ├─ screen   ui-plan  ──→ design/ui-screens.json + scenes/ui/*.tscn   界面结构
   ├─ gate     贴图 + 实测 → rc 0/10/30/40               静态门 + 运行时门
   ├─ assets   art-brief ──→ forge brief ──→ 校验 ──→（显式 --dispatch）烧图
   └─ review   多游戏批量 ──→ 每轮挑一个量缺口、自动补齐、记账   （长期复查任务）
@@ -51,6 +52,8 @@ python3 $SK/scripts/art_forge_cli.py spec      --game-dir . --write
 python3 $SK/scripts/art_forge_cli.py theme     --game-dir .
 python3 $SK/scripts/art_forge_cli.py fit       --game-dir . --write
 python3 $SK/scripts/art_forge_cli.py selfcheck --game-dir .   # 无 Godot 也能跑
+python3 $SK/scripts/art_forge_cli.py screen    --game-dir . --write           # 推导界面 + 生成 .tscn
+python3 $SK/scripts/art_forge_cli.py screen    --game-dir . --write --with-gate   # 再让 Godot 真加载
 python3 $SK/scripts/art_forge_cli.py gate      --game-dir .
 
 # 批量看缺口
@@ -98,6 +101,48 @@ python3 $SK/scripts/art_forge_cli.py assets --game-dir . --desc-file desc.json
    跳过项记进诊断，不静默丢。
 
 实测（afterlight-survival）：声明 9 件、磁盘 0 件 → 9 件待补，`forge init` 校验 rc=0。
+
+
+## 2.6 界面结构（`art_screen.py`）
+
+产物两份：`design/ui-screens.json`（可读、可改、可门禁）与 `scenes/ui/*.tscn`（Godot 真加载）。
+JSON 是 source of truth，`.tscn` 由它确定性生成——同一个 JSON 必出同一份字节。
+
+**建哪些界面，由证据决定，不靠猜**（`main` 恒定，其余按信号）：
+
+| 界面 | 触发证据 | 结构 |
+|---|---|---|
+| `main` | 恒定 | Control → CenterContainer → VBox（标题 + 主按钮 + 次按钮） |
+| `hud` | 源码出现 score/gold/coin/hp/health/分数/金币/生命 | CanvasLayer(1) → 左上 MarginContainer → 记分 + 血条 |
+| `pause` | 源码出现 pause/暂停 | CanvasLayer(10)，默认隐藏，PanelContainer 背板 |
+| `gameover` | 源码出现 gameover/death/dead/lose/失败/死亡/结算 | CanvasLayer(11)，默认隐藏，PanelContainer 背板 |
+
+**为什么要扫 `.gd` 源码**：资产 id 与文件名不够。实测 `zombie-nightwatch` 的资产 id 只有
+`tower-*-sheet` / `zombie-*-sheet`，真正的 score/pause/gameover 全在 `scripts/main.gd` 里；
+只扫文件名的版本给它只建了 `main`，扫源码后正确建出 4 个界面。
+扫描有界：跳 `addons`/`.godot`，最多 120 个文件、400KB，`str.count()` 计数（零正则）。
+
+**主题接线的硬约束**：节点必须写 `theme_type_variation = &"Ui<ComponentId>"`，
+名字由 `ui_theme_build.pascal_id()` 推导（`button.primary` → `UiButtonPrimary`）。
+写错或漏写 → Godot **静默回落**基础类，配色全错且不报错。
+所以闸门不只做静态检查，还会让 Godot 真的 `ResourceLoader.load` + `instantiate`，
+再用 `Theme.get_type_variation_base()` 逐个验证变体是否注册——`bad_variants` 非空即 HARD。
+
+**布局用容器不用坐标**：`CenterContainer` / `VBoxContainer` / `MarginContainer` 天生不会重叠，
+因此不需要在闸门里做几何相交检测（手算坐标那套最容易出重叠与越界）。
+
+**自指防护**：本技能生成的 `.tscn` 会被 `art_derive._find_tscn` 当成「已有界面」读回，
+导致每跑一次推导结果都变。修法是在 `scenes/ui/` 放标记文件 `.art-forge-generated`，
+`art_derive` 遇到标记目录直接不深入。实测二次跑 shasum 与 mtime 全不变。
+
+结构闸门 S1–S4（`gate_screens`，纯 Python）：
+
+| 编号 | 判据 |
+|---|---|
+| S1 | 至少有一个界面，且每个界面至少有一个节点 |
+| S2 | 根节点 ∈ {Control, CanvasLayer}；节点类型在 Godot Control 白名单内 |
+| S3 | 引用的组件必须在 plan 里存在，其变体名必须在 plan 注册 |
+| S4 | 可交互节点高度 ≥ `min_target_px`（触控可用性，工程事实） |
 
 ## 3. 统御 game-asset-forge 的契约
 

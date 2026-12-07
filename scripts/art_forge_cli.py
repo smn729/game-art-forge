@@ -162,6 +162,17 @@ def stage_fit(game_dir: str, write: bool) -> int:
     return rc
 
 
+def stage_screen(game_dir: str, write: bool, gate: bool) -> int:
+    args = ["--game-dir", game_dir]
+    if write:
+        args.append("--write")
+    if gate:
+        args.append("--gate")
+    rc, out = _run("art_screen.py", args)
+    _echo("screen", rc, out)
+    return rc
+
+
 def stage_gate(game_dir: str) -> int:
     rc1, out1 = _run("ui_gate.py", ["--game-dir", game_dir])
     _echo("gate(ui_gate 静态)", rc1, out1)
@@ -301,11 +312,13 @@ def stage_survey(games_dir: str) -> int:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="游戏美术总控（game-art-forge）")
     parser.add_argument("stage", choices=("derive", "spec", "theme", "gate", "selfcheck",
-                                          "fit", "assets", "all", "survey"))
+                                          "fit", "screen", "assets", "all", "survey"))
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--games-dir")
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
     parser.add_argument("--check", action="store_true", help="theme 只校验不生成")
+    parser.add_argument("--with-gate", action="store_true",
+                        help="screen 阶段同时跑结构闸门与 Godot 实载")
     parser.add_argument("--dispatch", action="store_true",
                         help="assets 阶段真的调 ComfyUI（烧算力，默认只校验 brief）")
     parser.add_argument("--desc-file", help="assets 阶段的人工描述 JSON（{id: desc}）")
@@ -330,6 +343,8 @@ def main(argv: list[str]) -> int:
         return stage_gate(game_dir)
     if args.stage == "selfcheck":
         return stage_selfcheck(game_dir)
+    if args.stage == "screen":
+        return stage_screen(game_dir, args.write, args.with_gate)
     if args.stage == "fit":
         return stage_fit(game_dir, args.write)
     if args.stage == "assets":
@@ -374,6 +389,7 @@ def main(argv: list[str]) -> int:
             remaining = art_fit.compute_fit(current, probe.get("measurements") or {})
             if not remaining:
                 break
+    codes.append(stage_screen(game_dir, args.write, gate=args.write))
     codes.append(stage_selfcheck(game_dir))
     codes.append(stage_gate(game_dir))
     worst = _worst(*codes)
