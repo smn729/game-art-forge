@@ -1438,6 +1438,62 @@ def t44_font_audio_ready(tmp):
     bare_ready = (bare_brief.get("assets") or {}).get("type_ready") or {}
     check("没字体时不算就绪", bare_ready.get("font") is False, str(bare_ready))
 
+def t45_texture_material(tmp):
+    """贴图后端要有材质才值得存在：grain 不改整体色、可复现、alpha 不动。"""
+    print("T45 贴图材质")
+    import ui_texture as ut
+    from PIL import Image
+
+    box = {"bg_color": "#10131C", "border_color": "#10131C", "corner_radius": 0,
+           "border_width": 0, "draw_center": True}
+    flat, _ = ut.render_stylebox(box)
+    grain, _ = ut.render_stylebox(box, "grain", seed=7)
+    grain2, _ = ut.render_stylebox(box, "grain", seed=7)
+    other, _ = ut.render_stylebox(box, "grain", seed=8)
+
+    check("grain 与 flat 不同", ut.encode_png(flat) != ut.encode_png(grain), "")
+    check("同 seed 字节一致", ut.encode_png(grain) == ut.encode_png(grain2), "")
+    check("不同 seed 不同", ut.encode_png(grain) != ut.encode_png(other), "")
+
+    a = flat.load()
+    b = grain.load()
+    # 只比不透明像素：alpha 必须原样保留
+    same_alpha = True
+    total_r = total_g = total_b = 0
+    count = 0
+    for y in range(flat.size[1]):
+        for x in range(flat.size[0]):
+            pa, pb = a[x, y], b[x, y]
+            if pa[3] != pb[3]:
+                same_alpha = False
+                break
+            if pa[3] > 200:
+                total_r += pb[0] - pa[0]
+                total_g += pb[1] - pa[1]
+                total_b += pb[2] - pa[2]
+                count += 1
+    check("alpha 原样保留", same_alpha, "")
+    # 均值偏移应很小（材质不是变色）
+    if count:
+        drift = max(abs(total_r), abs(total_g), abs(total_b)) / float(count)
+        check("整体色不被带偏", drift < 6.0, "最大偏移 %.1f" % drift)
+    else:
+        check("整体色不被带偏", False, "没有不透明像素")
+
+    check("none 是默认", ut.MATERIALS[0] == "none", str(ut.MATERIALS))
+
+    # 纹理必须真的看得出来：中心区亮度标准差要有明显提升，
+    # 否则「材质」只是个名义开关（实测初版 std 只有 0.83，肉眼不可见）
+    import numpy as np
+    flat_arr = np.asarray(flat, dtype=np.float32)
+    grain_arr = np.asarray(grain, dtype=np.float32)
+    size = flat_arr.shape[0]
+    core = slice(size // 3, 2 * size // 3)
+    flat_std = float(flat_arr[core, core, :3].mean(axis=2).std())
+    grain_std = float(grain_arr[core, core, :3].mean(axis=2).std())
+    check("纹理肉眼可辨（std > 8）", grain_std > 8.0,
+          "flat=%.2f grain=%.2f" % (flat_std, grain_std))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1446,7 +1502,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material):
             fn(tmp)
             print()
     if FAILS:
@@ -1454,7 +1510,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（44 组全部通过）")
+    print("RESULT: PASS（45 组全部通过）")
     return 0
 
 

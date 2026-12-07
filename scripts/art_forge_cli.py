@@ -150,9 +150,12 @@ def stage_spec(game_dir: str, write: bool, textured: bool = False,
     return _worst(rc, rc2)
 
 
-def stage_texture(game_dir: str, write: bool) -> int:
+def stage_texture(game_dir: str, write: bool, material: str = "none",
+                  seed: int = 0) -> int:
     """九宫格贴图（textured 后端才有活干；全 procedural 时直接 PASS）。"""
     args = ["--game-dir", game_dir] + (["--write"] if write else [])
+    if material and material != "none":
+        args += ["--material", material, "--seed", str(seed)]
     rc, out = _run("ui_texture.py", args)
     _echo("texture", rc, out)
     if rc != EXIT_PASS or not write:
@@ -371,6 +374,9 @@ def main(argv: list[str]) -> int:
                         help="圆角容器走九宫格贴图（切过就保持，除非 --procedural）")
     parser.add_argument("--procedural", action="store_true",
                         help="强制退回 StyleBoxFlat")
+    parser.add_argument("--material", default="none", choices=("none", "grain"),
+                        help="贴图材质：none=与 Flat 等价，grain=确定性噪声+顶部高光")
+    parser.add_argument("--seed", type=int, default=0, help="grain 噪声种子")
     parser.add_argument("--with-gate", action="store_true",
                         help="screen 阶段同时跑结构闸门与 Godot 实载")
     parser.add_argument("--dispatch", action="store_true",
@@ -393,7 +399,7 @@ def main(argv: list[str]) -> int:
         return stage_spec(game_dir, args.write, textured=args.textured,
                           procedural=args.procedural)
     if args.stage == "texture":
-        return stage_texture(game_dir, args.write)
+        return stage_texture(game_dir, args.write, args.material, args.seed)
     if args.stage == "theme":
         return stage_theme(game_dir, args.check)
     if args.stage == "gate":
@@ -415,7 +421,7 @@ def main(argv: list[str]) -> int:
     codes = [stage_derive(game_dir, args.write)]
     codes.append(stage_spec(game_dir, args.write, textured=args.textured,
                             procedural=args.procedural))
-    codes.append(stage_texture(game_dir, args.write))
+    codes.append(stage_texture(game_dir, args.write, args.material, args.seed))
     if any(c in (EXIT_INPUT, EXIT_ENV_GAP) for c in codes):
         print("\nart_forge: 前序阶段失败，停止（不跳过闸门）")
         return _worst(*codes)

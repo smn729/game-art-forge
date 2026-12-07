@@ -308,6 +308,21 @@ python3 scripts/art_forge_cli.py all --game-dir <游戏> --write --textured
 8 个游戏静默打回 StyleBoxFlat —— 26 张 PNG 变孤儿，主题退回无质感版，而人完全看不出来。要降级必须显式
 `--procedural`。
 
+**材质（`--material grain`）**：默认 `none` 渲染结果与 StyleBoxFlat **逐像素等价**——那只是「真贴图」，
+不是质感。`grain` 叠一层确定性噪声 + 顶部微高光，这才是贴图后端存在的理由。
+
+```bash
+python3 scripts/art_forge_cli.py all --game-dir <游戏> --write --material grain --seed 5
+```
+
+三条实现约束（都是实测踩出来的）：
+1. **噪声均值必须以实际均值为中性**，不能减固定的 128。噪声分布本身有偏（实测 126.2），
+   减 128 会让深色面板整体变暗（21 → 18）——那是变色不是材质。
+2. **必须用 numpy 有符号加法**，不能用 PIL 的 `ImageChops.add`：它是 uint8 饱和运算，
+   深色面板加负值直接截到 0，均值整体上移（21 → 25）。
+3. **强度要够**。初版 strength=0.10 时中心区 std 只有 0.83，肉眼完全看不出，等于白做；
+   0.35 时 std 约 12.7，近看有材质、远看仍是同一块面板。
+
 不做：label / separator 的贴图（label 的贴图就是字，separator 是一条线）。AI 生成的 UI 贴图源
 （`texture_source: forge`）尚未接，需 game-asset-forge 先扩 `ui_component` kind。
 

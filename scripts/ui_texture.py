@@ -66,7 +66,58 @@ def canvas_px(stylebox: dict) -> int:
     return 2 * slice_px(stylebox) + CENTER_PX
 
 
-def render_stylebox(stylebox: dict) -> tuple:
+# 材质开关。默认 none：渲染结果与 StyleBoxFlat 逐像素等价（只当「真贴图」用）。
+# `grain` 叠一层确定性噪声 + 顶部微高光 —— 这是 StyleBoxFlat 画不出来的东西，
+# 也是贴图后端存在的唯一理由（2026-12-08 之前它只是个更慢的 Flat）。
+MATERIALS = ("none", "grain")
+
+
+def _grain_layer(size: int, strength: float, seed: int):
+    """确定性噪声：同一个 seed 永远出同一张图（不依赖 random 的全局状态）。"""
+    from PIL import Image
+    image = Image.new("L", (size, size))
+    pixels = image.load()
+    state = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    for y in range(size):
+        for x in range(size):
+            state = (state * 1103515245 + 12345) & 0x7FFFFFFF
+            # 取高位做 0..255，低位周期太短会出竖条
+            value = ((state >> 16) & 0xFF)
+            pixels[x, y] = int(128 + (value - 128) * strength)
+    return image
+
+
+def _apply_grain(image, stylebox: dict, seed: int):
+    """叠噪声 + 顶部高光，只作用在不透明区域（alpha 为 0 的地方保持透明）。
+
+    用 numpy 做有符号加法：PIL 的 ImageChops.add 是 uint8 饱和运算，
+    深色面板加负值会直接截到 0，均值整体上移（实测 21 → 25），
+    那就不是「材质」而是「变亮」了。
+    """
+    import numpy as np
+    from PIL import Image
+
+    side = image.size[0]
+    grain = np.asarray(_grain_layer(side, 0.35, seed), dtype=np.float32)
+    rgba = np.asarray(image.convert("RGBA"), dtype=np.float32)
+    alpha = rgba[:, :, 3]
+
+    # 以**实际均值**为中性：噪声分布本身有偏（实测 126.2 而非 128），
+    # 减 128 会让深色面板整体变暗（21 → 18）。减去实际均值才真正只加纹理不加色。
+    delta = (grain - float(grain.mean())) * 0.9
+    rgb = rgba[:, :, :3] + delta[:, :, None]
+    # 顶部高光：上 35% 线性衰减，最多 +10
+    top = int(side * 0.35)
+    if top > 0:
+        falloff = np.linspace(10.0, 0.0, top, dtype=np.float32)[:, None, None]
+        rgb[:top] += falloff
+    rgb = np.clip(rgb, 0.0, 255.0)
+
+    out = np.dstack([rgb, alpha]).astype(np.uint8)
+    return Image.fromarray(out, mode="RGBA")
+
+
+def render_stylebox(stylebox: dict, material: str = "none", seed: int = 0) -> tuple:
     """画一张九宫格图，返回 (PIL.Image, 切边宽度)。
 
     画法与 StyleBoxFlat 对齐：圆角矩形填充 + 内侧描边；
@@ -95,6 +146,8 @@ def render_stylebox(stylebox: dict) -> tuple:
         draw.rounded_rectangle(box, radius=radius, outline=edge, width=border)
 
     small = image.resize((side, side), Image.LANCZOS)
+    if material == "grain":
+        small = _apply_grain(small, stylebox, seed)
     return (small, slice_px(stylebox))
 
 
@@ -104,7 +157,7 @@ def encode_png(image) -> bytes:
     return buffer.getvalue()
 
 
-def plan_textures(plan: dict, game_dir: str) -> list:
+def plan_textures(plan: dict, game_dir: str, material: str = "none") -> list:
     """从计划里列出「该有哪些贴图」：[(相对路径, 状态, 样式盒, 切边)]。"""
     jobs = []
     for comp in plan.get("components") or []:
@@ -126,6 +179,7 @@ def plan_textures(plan: dict, game_dir: str) -> list:
                 continue
             rel = res_path.replace("res://", "", 1) if res_path.startswith("res://") else res_path
             jobs.append({
+                "material": material,
                 "component": comp["id"],
                 "state": state,
                 "rel": rel,
@@ -138,14 +192,16 @@ def plan_textures(plan: dict, game_dir: str) -> list:
     return jobs
 
 
-def render_all(game_dir: str, jobs: list, write: bool) -> dict:
+def render_all(game_dir: str, jobs: list, write: bool, seed: int = 0) -> dict:
     """渲染并原子落盘。已存在且尺寸/切边一致的直接跳过（幂等）。"""
     import hashlib
     written, skipped, errors = [], [], []
     for job in jobs:
         stylebox = job["stylebox"]
         try:
-            image, slice_width = render_stylebox(stylebox)
+            image, slice_width = render_stylebox(
+                stylebox, job.get("material", "none"),
+                seed + sum(ord(ch) for ch in job["component"]))
             data = encode_png(image)
         except ImportError:
             errors.append({"path": job["rel"], "error": "缺 Pillow"})
@@ -178,6 +234,9 @@ def main(argv) -> int:
     parser = argparse.ArgumentParser(description="渲染九宫格 UI 贴图（textured 后端）")
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--write", action="store_true", help="真的落盘（默认只报告）")
+    parser.add_argument("--material", default="none", choices=MATERIALS,
+                        help="none=与 StyleBoxFlat 逐像素等价；grain=叠确定性噪声与顶部高光")
+    parser.add_argument("--seed", type=int, default=0, help="grain 的噪声种子（同 seed 同字节）")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -191,12 +250,13 @@ def main(argv) -> int:
         print("ui_texture: 计划读不了：%s" % error, file=sys.stderr)
         return EXIT_INPUT
 
-    jobs = plan_textures(plan, game_dir)
+    jobs = plan_textures(plan, game_dir, args.material)
     if not jobs:
         print("ui_texture: 计划里没有 textured 组件（全部 procedural / StyleBoxFlat）")
         return EXIT_OK
-    report = render_all(game_dir, jobs, args.write)
-    report.update({"components": len({job["component"] for job in jobs}), "textures": len(jobs)})
+    report = render_all(game_dir, jobs, args.write, args.seed)
+    report.update({"components": len({job["component"] for job in jobs}),
+                   "textures": len(jobs), "material": args.material})
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
