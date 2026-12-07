@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -156,6 +156,15 @@
         "整目录 git add"
       ],
       "no_head": "仓里一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏"
+    }
+  },
+  "derive": {
+    "derived_background": {
+      "why": "Owner 的边界是整个游戏美术都由这条流水线负责；asset-spec 没声明背景不等于不需要",
+      "when": "declared_by_kind 无 background 且磁盘 backgrounds 为空",
+      "id": "bg-main",
+      "desc": "显式写 no characters / no people / no text / no UI + 游戏名 + 前 3 个调色板色",
+      "lesson": "2026-12-07 实测：只写 'full-screen game background' 会生成一个站在房间中央的人物，根本不是背景"
     }
   }
 }

@@ -616,6 +616,38 @@ def _normalize_spec_assets(asset_spec) -> dict:
     return {}
 
 
+# asset-spec 没声明背景、磁盘也没有时，由本层补一张。理由是 Owner 的边界：
+# 「整个游戏的美术都由这个流水线负责」——没声明不等于不需要，只等于还没人声明。
+DERIVED_BACKGROUND_ID = "bg-main"
+
+
+def derive_background(style: dict, title: str = "") -> dict:
+    """确定性生成一条背景资产（只拼已有事实，不编造画面内容）。
+
+    第一版只写了「full-screen game background」→ 生成图里画了一个站在房间中央的人物，
+    压根不是背景（2026-12-07 实测）。背景最容易踩的就是模型自动补主体，
+    所以必须显式排除人物与文字，并把「这是环境、不是角色」写在前半句。
+    """
+    name = str((style or {}).get("name") or "").strip()
+    palette = [str(c) for c in ((style or {}).get("palette") or [])][:3]
+    scene = ("empty environment background for the game \"%s\", "
+             "no characters, no people, no text, no UI, full-bleed scenery" % title
+             if title else
+             "empty environment background, no characters, no people, no text, "
+             "no UI, full-bleed scenery")
+    bits = [scene]
+    if name:
+        bits.append(name)
+    if palette:
+        bits.append("palette " + " ".join(palette))
+    return {
+        "id": DERIVED_BACKGROUND_ID,
+        "kind": "background",
+        "desc": "，".join(bits),
+        "why": "asset-spec 未声明背景、磁盘也没有 → 按「整个游戏美术由本流水线负责」补一张",
+    }
+
+
 def derive_assets(game_dir: str, asset_spec) -> dict:
     spec_assets = _normalize_spec_assets(asset_spec)
     sprite_files = _list_images(game_dir, SPRITE_DIRS)
@@ -671,6 +703,16 @@ def derive(game_dir: str) -> dict:
     components, added = derive_components(haystack)
 
     assets = derive_assets(game_dir, asset_spec)
+    # 没有任何背景：补一张由本层推导的（只加声明，不加磁盘文件；缺口照旧算到生成之后）
+    if not assets["counts"]["backgrounds"] and "background" not in assets["declared_by_kind"]:
+        style_for_bg = dict(style or {})
+        style_for_bg["palette"] = list(source.get("palette") or [])
+        derived = derive_background(style_for_bg, game.get("name") or game.get("title") or "")
+        assets["declared_by_kind"]["background"] = [derived["id"]]
+        assets["declared"] = sorted(set(assets["declared"]) | {derived["id"]})
+        assets["counts"]["declared"] += 1
+        assets["derived"] = [derived]
+        warnings.append("背景：asset-spec 未声明且磁盘为空，已推导 %s（待生成）" % derived["id"])
 
     brief = {
         "schema_version": SCHEMA_VERSION,

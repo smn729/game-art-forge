@@ -202,6 +202,19 @@ python3 scripts/art_forge_cli.py land --game-dir <游戏> --write
 `all` 里只有在 `assets/_forge-batches/dist/manifest.json` 存在时才跑 land，没有就打印
 「本仓还没有 forge 产物」跳过，不把这个可选阶段算进退出码。
 
+### 2.9 没声明背景就自己补一张
+
+asset-spec 里没有 `background`、磁盘上也没有背景图时，`derive` 会补一条 `bg-main`（写进
+`design/art-brief.json` 的 `assets.derived`，并在 warnings 里留痕）。理由是你的边界：
+整个游戏美术都由这条流水线负责，没声明不等于不需要。
+
+`desc` 是确定性拼的，**必须显式写「no characters / no people / no text / no UI」**——
+2026-12-07 实测：第一版只写 `full-screen game background`，生成出来的是一张「一个人站在房间中央」，
+压根不是背景。补上排除项后重生成才得到空场景。
+
+已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
+所以这是「兜底」，不会覆盖任何人的美术决定。
+
 ## 3. 统御 game-asset-forge 的契约
 
 `assets` 阶段用**子进程**调 `~/.agents/skills/game-asset-forge/scripts/forge_cli.py`，

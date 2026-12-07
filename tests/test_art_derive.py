@@ -297,7 +297,10 @@ def t11_scan(tmp: str) -> None:
     brief = art_derive.derive(game)
     counts = brief["assets"]["counts"]
     check("磁盘 sprites 计到 2", counts["sprites"] == 2, str(counts))
-    check("声明资产计到 2", counts["declared"] == 2, str(counts))
+    # 3 = spec 声明的 a/c 两条 + 没有背景时由本层补的 bg-main（见 T27）
+    check("声明资产计到 3（含推导背景）", counts["declared"] == 3, str(counts))
+    check("推导背景单独记账", [d["id"] for d in brief["assets"].get("derived") or []] == ["bg-main"],
+          str(brief["assets"].get("derived")))
     check("按 kind 分组存在", "static" in brief["assets"]["declared_by_kind"],
           str(brief["assets"]["declared_by_kind"]))
 
@@ -799,6 +802,41 @@ def t26_review(tmp):
     check("自己的场景文件照常提交", "scenes/ui/main.tscn" in stat3, str(stat3))
 
 
+def t27_derived_background(tmp):
+    """没有背景时推导一张：确定性、显式排除人物、调色板入 prompt"""
+    root = make_game(os.path.join(tmp, "t27"), game_json={"id": "t27", "godot": "4.4.1"})
+    io.open(os.path.join(root, "project.godot"), "w", encoding="utf-8").write(
+        "[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n")
+
+    one = art_derive.derive_background({"name": "粗墨线末日美漫", "palette": ["#0B1020", "#16213E"]},
+                                       "落石闪避")
+    two = art_derive.derive_background({"name": "粗墨线末日美漫", "palette": ["#0B1020", "#16213E"]},
+                                       "落石闪避")
+    check("背景推导确定性", one == two, str(one))
+    check("背景 id 固定", one["id"] == "bg-main", one["id"])
+    check("背景显式排除人物", "no characters" in one["desc"], one["desc"])
+    check("背景显式排除文字", "no text" in one["desc"], one["desc"])
+    check("背景带上游戏名", "落石闪避" in one["desc"], one["desc"])
+    check("背景带上调色板", "#16213E" in one["desc"], one["desc"])
+
+    brief = art_derive.derive(root)
+    check("没有背景时自动补一条", brief["assets"]["declared_by_kind"].get("background") == ["bg-main"],
+          str(brief["assets"]["declared_by_kind"]))
+    check("推导项记进 brief", [d["id"] for d in brief["assets"].get("derived") or []] == ["bg-main"],
+          str(brief["assets"].get("derived")))
+    check("warnings 里说明背景是补的", any("背景" in w for w in brief["warnings"]),
+          str(brief["warnings"]))
+
+    # 已经有背景声明的游戏不许再补
+    spec_dir = make_game(os.path.join(tmp, "t27b"), game_json={"id": "t27b", "godot": "4.4.1"})
+    os.makedirs(os.path.join(spec_dir, "assets"), exist_ok=True)
+    io.open(os.path.join(spec_dir, "assets", "asset-spec.json"), "w", encoding="utf-8").write(
+        json.dumps({"assets": {"bg-hall": {"type": "background"}}}, ensure_ascii=False))
+    brief2 = art_derive.derive(spec_dir)
+    check("已声明背景就不补", brief2["assets"]["declared_by_kind"].get("background") == ["bg-hall"],
+          str(brief2["assets"]["declared_by_kind"]))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -807,7 +845,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review):
+                   t26_review, t27_derived_background):
             fn(tmp)
             print()
     if FAILS:
@@ -815,7 +853,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（26 组全部通过）")
+    print("RESULT: PASS（27 组全部通过）")
     return 0
 
 

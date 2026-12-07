@@ -149,8 +149,15 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
         for rel in on_disk.get(key) or []:
             disk_all.add(os.path.basename(rel).split(".")[0])
 
+    # 推导出来的资产自带 desc（只拼已有事实），不需要人再写一遍；
+    # 显式 --desc-file 仍然优先，人的话永远压过机器拼的。
+    derived_desc = {}
+    for item in (brief.get("assets") or {}).get("derived") or []:
+        if isinstance(item, dict) and item.get("id"):
+            derived_desc[str(item["id"])] = item.get("desc") or ""
+
     assets = []
-    diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": []}
+    diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": [], "derived": []}
     for kind_key, ids in sorted(declared_by_kind.items()):
         kind = KIND_MAP.get(str(kind_key).lower())
         for asset_id in ids:
@@ -163,7 +170,10 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
                 continue
             entry = {"id": asset_id, "kind": kind,
                      "display_size": _display_size(kind, {}, ref_w, ref_h)}
-            human = desc_map.get(asset_id) or desc_map.get(base)
+            if asset_id in derived_desc or base in derived_desc:
+                diagnostics["derived"].append(asset_id)
+            human = (desc_map.get(asset_id) or desc_map.get(base)
+                     or derived_desc.get(asset_id) or derived_desc.get(base) or "")
             if human:
                 entry["desc"] = human
             else:
