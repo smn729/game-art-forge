@@ -358,6 +358,17 @@ def pick_next(state: dict, games: list, force: bool, only: str | None) -> dict |
     return candidates[0][3]
 
 
+def decide_final_status(gate_status: str, after_done: bool) -> str:
+    """闸门过了不等于达标：截图回归失败/差件时降为 blocked。
+
+    2026-12-07 实测踩到过：record 字典先按旧 status 构造，后面改的 status 只影响打印，
+    账本里仍写 done —— 于是「截图回归失败」的游戏在表里显示为完成。
+    """
+    if gate_status == "done" and not after_done:
+        return "blocked"
+    return gate_status
+
+
 def run_round(games_dir: str, state: dict, force: bool, only: str | None,
               dry_run: bool, with_visual: bool = False) -> tuple:
     """跑一轮。返回 (did_work, status)。"""
@@ -394,9 +405,8 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
         "counts": after["counts"],
         "visual": after.get("visual"),
     }
-    if status == "done" and not after["done"]:
-        # 闸门过了、但截图回归失败/差件 —— 这时候提交等于把坏画面钉进历史
-        status = "blocked"
+    status = decide_final_status(status, after["done"])
+    record["status"] = status
     if status != "done":
         record["blocked_reason"] = "\n".join(result["tail"][-6:])
     else:

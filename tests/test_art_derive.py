@@ -960,6 +960,14 @@ def t31_visual_gate(tmp):
           (fresh.get("visual") or {}).get("status") == "skip", str(fresh.get("visual")))
 
 
+def t32_final_status(tmp):
+    """账本 status 必须是最终结论，不能停在「闸门过了」"""
+    import art_review as rv
+    check("闸门过+视觉稳=done", rv.decide_final_status("done", True) == "done")
+    check("闸门过+视觉挂=blocked", rv.decide_final_status("done", False) == "blocked")
+    check("环境缺口不受影响", rv.decide_final_status("env_gap", False) == "env_gap")
+    check("闸门挂也不受影响", rv.decide_final_status("blocked", True) == "blocked")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -968,7 +976,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status):
             fn(tmp)
             print()
     if FAILS:
@@ -976,7 +984,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（31 组全部通过）")
+    print("RESULT: PASS（32 组全部通过）")
     return 0
 
 
