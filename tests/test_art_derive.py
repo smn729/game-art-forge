@@ -916,6 +916,50 @@ def t30_display_size(tmp):
           str(hero[0]["display_size"] if hero else None))
 
 
+def t31_visual_gate(tmp):
+    """截图回归失败必须拦住 done —— 闸门证明产物合规，证明不了画面"""
+    ar = art_review
+    one = ar.parse_visual("  something\nvisual.py: PASS  grid=0.0% region=0.0 color=0.0%\n")
+    check("PASS 解析成 pass", one["status"] == "pass", str(one))
+    two = ar.parse_visual("visual.py: FAIL  grid=9.0% region=41.2 color=5.3%\n  - 区域亮度最大变化 41.2 > 22.0\n")
+    check("FAIL 解析成 fail", two["status"] == "fail", str(two))
+    three = ar.parse_visual("visual.py: GAP —— 没有 ready.png，先跑 `just e2e`\n")
+    check("GAP 解析成 gap", three["status"] == "gap", str(three))
+    four = ar.parse_visual("error: recipe `visual` failed\n")
+    check("什么都没有就算 none", four["status"] == "none", str(four))
+
+    root = make_game(os.path.join(tmp, "t31"), game_json={"id": "t31", "godot": "4.4.1"},
+                     project_text=PROJECT_PORTRAIT)
+    os.makedirs(os.path.join(root, "design"), exist_ok=True)
+    os.makedirs(os.path.join(root, "ui"), exist_ok=True)
+    for rel, payload in ((ar.BRIEF_REL, {"schema_version": 1, "assets": {"counts": {"declared": 0, "sprites": 0, "backgrounds": 1, "ui": 0}, "declared_by_kind": {"background": ["bg-main"]}}}),
+                         (ar.SPEC_REL, {"schema_version": 1, "components": []})):
+        json.dump(payload, io.open(os.path.join(root, rel), "w", encoding="utf-8"))
+    io.open(os.path.join(root, ar.THEME_REL), "w", encoding="utf-8").write("[gd_resource type=\"Theme\"]\n")
+    recipe = "visual:\n\t@echo \"visual.py: %s\"\n"
+
+    io.open(os.path.join(root, "justfile"), "w", encoding="utf-8").write(recipe % "PASS  grid=0.0%")
+    ok = ar.measure(root, with_visual=True)
+    check("视觉 PASS 时算达标", ok["done"] is True, str(ok["gaps"]))
+    check("视觉状态被记下", (ok.get("visual") or {}).get("status") == "pass", str(ok.get("visual")))
+
+    io.open(os.path.join(root, "justfile"), "w", encoding="utf-8").write(recipe % "FAIL  grid=9.0%")
+    bad = ar.measure(root, with_visual=True)
+    check("视觉 FAIL 时不算达标", bad["done"] is False, str(bad["gaps"]))
+    check("缺口写明截图回归失败",
+          any(g.startswith("截图回归失败") for g in bad["gaps"]), str(bad["gaps"]))
+
+    io.open(os.path.join(root, "justfile"), "w", encoding="utf-8").write(recipe % "GAP —— 没基线")
+    gap = ar.measure(root, with_visual=True)
+    check("没基线只记未验，不算失败", gap["done"] is True, str(gap["gaps"]))
+    check("未验也要在缺口里露出来",
+          any(g.startswith("截图回归未验") for g in gap["gaps"]), str(gap["gaps"]))
+
+    fresh = ar.measure(root)
+    check("不传 with_visual 就不跑截图（快路径）",
+          (fresh.get("visual") or {}).get("status") == "skip", str(fresh.get("visual")))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -924,7 +968,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate):
             fn(tmp)
             print()
     if FAILS:
@@ -932,7 +976,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（30 组全部通过）")
+    print("RESULT: PASS（31 组全部通过）")
     return 0
 
 

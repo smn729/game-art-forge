@@ -53,6 +53,7 @@ EXIT_ENV_GAP = 40
 PY = sys.executable
 STATE_NAME = ".art-forge-state.json"
 STATE_SCHEMA = 1
+VISUAL_TIMEOUT = 420
 
 BRIEF_REL = os.path.join("design", "art-brief.json")
 SPEC_REL = os.path.join("design", "ui-spec.json")
@@ -130,7 +131,48 @@ def asset_gaps(counts: dict, declared_by_kind) -> list:
     return gaps
 
 
-def measure(game_dir: str) -> dict:
+VISUAL_MARKS = ("PASS", "FAIL", "GAP")
+
+
+def parse_visual(text: str) -> dict:
+    """从 `just visual` 的输出里取结论。纯函数，方便单测。"""
+    last = ""
+    for line in reversed((text or "").splitlines()):
+        line = line.strip()
+        if line.startswith("visual.py:"):
+            last = line
+            break
+    status = "none"
+    for token in VISUAL_MARKS:
+        if ("visual.py: " + token) in last:
+            status = token.lower()
+            break
+    return {"status": status, "detail": last}
+
+
+def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
+    """跑一次 `just visual`，拿截图回归结论。
+
+    这一步是「该游戏美术真的稳定了吗」的唯一事实来源——闸门只证明产物合规，
+    证明不了画面。没有基线 / 没跑过 e2e 都只会是 GAP，不是 FAIL，如实区分。
+    """
+    if not os.path.isfile(os.path.join(game_dir, "justfile")):
+        return {"status": "none", "detail": "没有 justfile"}
+    try:
+        proc = subprocess.run(["just", "visual"], cwd=game_dir, capture_output=True,
+                              text=True, timeout=timeout)
+    except FileNotFoundError:
+        return {"status": "none", "detail": "本机没有 just"}
+    except subprocess.TimeoutExpired:
+        return {"status": "gap", "detail": "visual 超时（%ds）" % timeout}
+    info = parse_visual((proc.stdout or "") + (proc.stderr or ""))
+    if info["status"] == "none":
+        info["status"] = "gap"
+        info["detail"] = info["detail"] or "visual 没给出 PASS/FAIL/GAP（rc=%d）" % proc.returncode
+    return info
+
+
+def measure(game_dir: str, with_visual: bool = False) -> dict:
     """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。"""
     gaps = []
     if not os.path.isfile(os.path.join(game_dir, BRIEF_REL)):
@@ -156,8 +198,15 @@ def measure(game_dir: str) -> dict:
     except (ValueError, KeyError, OSError):
         gaps.append("derive 失败")
 
-    done = not any(g.startswith("缺 ") for g in gaps)
-    return {"gaps": gaps, "counts": counts, "done": done}
+    visual = visual_probe(game_dir) if with_visual else {"status": "skip", "detail": "未检查"}
+    if with_visual and visual["status"] == "fail":
+        gaps.append("截图回归失败：%s" % visual["detail"])
+    elif with_visual and visual["status"] == "gap":
+        gaps.append("截图回归未验：%s" % visual["detail"])
+
+    # 「缺 xxx」是硬缺口；截图回归失败也是硬缺口（画面真的变了）。
+    done = not any(g.startswith("缺 ") or g.startswith("截图回归失败") for g in gaps)
+    return {"gaps": gaps, "counts": counts, "visual": visual, "done": done}
 
 
 # --- 一轮 ------------------------------------------------------------------
@@ -310,7 +359,7 @@ def pick_next(state: dict, games: list, force: bool, only: str | None) -> dict |
 
 
 def run_round(games_dir: str, state: dict, force: bool, only: str | None,
-              dry_run: bool) -> tuple:
+              dry_run: bool, with_visual: bool = False) -> tuple:
     """跑一轮。返回 (did_work, status)。"""
     games = scan_games(games_dir)
     if not games:
@@ -322,7 +371,7 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
         print("art_review: 没有需要推进的游戏（全部达标或已指定 --only 未命中）")
         return False, None
 
-    before = measure(target["dir"])
+    before = measure(target["dir"], with_visual)
     print("art_review: 本轮目标 %s（缺口 %d 条）" % (target["id"], len(before["gaps"])))
     for gap in before["gaps"]:
         print("  - " + gap)
@@ -333,7 +382,7 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
 
     result = run_one(target["dir"])
     status = classify(result["rc"])
-    after = measure(target["dir"])
+    after = measure(target["dir"], with_visual)
 
     record = {
         "status": status,
@@ -343,7 +392,11 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
         "gaps_before": before["gaps"],
         "gaps_after": after["gaps"],
         "counts": after["counts"],
+        "visual": after.get("visual"),
     }
+    if status == "done" and not after["done"]:
+        # 闸门过了、但截图回归失败/差件 —— 这时候提交等于把坏画面钉进历史
+        status = "blocked"
     if status != "done":
         record["blocked_reason"] = "\n".join(result["tail"][-6:])
     else:
@@ -379,16 +432,16 @@ def render_status(games_dir: str, state: dict) -> None:
             status = "stale(done但缺件)"
         summary[status] = summary.get(status, 0) + 1
         rows.append((item["id"], status, len(fact["gaps"]), fact["counts"],
-                     record.get("last_run")))
-    head = "%-22s %-16s %5s %6s %6s %4s %s" % (
-        "game", "status", "gaps", "decl", "spr", "bg", "last_run")
+                     record.get("last_run"), record.get("visual") or {}))
+    head = "%-22s %-16s %5s %6s %6s %4s %6s %s" % (
+        "game", "status", "gaps", "decl", "spr", "bg", "visual", "last_run")
     print(head)
     print("-" * len(head))
-    for game_id, status, gap_count, counts, last_run in rows:
+    for game_id, status, gap_count, counts, last_run, visual in rows:
         stamp = "-" if not last_run else time.strftime("%m-%d %H:%M", time.localtime(last_run))
-        print("%-22s %-16s %5d %6d %6d %4d %s" % (
+        print("%-22s %-16s %5d %6d %6d %4d %6s %s" % (
             game_id, status, gap_count, counts["declared"], counts["sprites"],
-            counts["backgrounds"], stamp))
+            counts["backgrounds"], visual.get("status") or "-", stamp))
     print()
     print("汇总：" + "  ".join("%s=%d" % (k, v) for k, v in sorted(summary.items())))
     total = len(rows)
@@ -404,6 +457,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--force", action="store_true", help="连 done 的游戏也重跑")
     parser.add_argument("--status", action="store_true", help="只报告状态，不执行")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--with-visual", action="store_true",
+                        help="顺带跑 `just visual`：截图回归失败算硬缺口（默认关，慢）")
     args = parser.parse_args(argv)
 
     games_dir = os.path.abspath(args.games_dir)
@@ -425,7 +480,7 @@ def main(argv: list[str]) -> int:
     for index in range(max(1, args.rounds)):
         print("\n===== 第 %d/%d 轮 =====" % (index + 1, max(1, args.rounds)))
         did_work, _status = run_round(games_dir, state, args.force, args.only,
-                                      args.dry_run)
+                                      args.dry_run, args.with_visual)
         if not did_work:
             break
         did_any = True

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -156,6 +156,17 @@
         "整目录 git add"
       ],
       "no_head": "仓里一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏"
+    },
+    "visual": {
+      "why": "闸门证明产物合规，证明不了画面；「截图回归稳定」必须由 just visual 给事实",
+      "flag": "--with-visual（默认关，慢）",
+      "probe": "subprocess: just visual → 解析最后一条 visual.py: 行",
+      "verdicts": {
+        "PASS": "pass，算达标",
+        "FAIL": "fail，算缺口且不提交",
+        "GAP": "gap，只记未验，不阻塞 done"
+      },
+      "commit_gate": "status==done 但 after 不达标 → 降为 blocked，不提交"
     }
   },
   "derive": {
