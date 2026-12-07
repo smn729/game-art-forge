@@ -968,6 +968,23 @@ def t32_final_status(tmp):
     check("环境缺口不受影响", rv.decide_final_status("env_gap", False) == "env_gap")
     check("闸门挂也不受影响", rv.decide_final_status("blocked", True) == "blocked")
 
+def t33_lock_reason(tmp):
+    """锁占用不是画面结论：不能记 FAIL，只能记「没测到」"""
+    import art_review as rv
+    check("锁冲突原文被识别", rv.lock_reason("godot_lock.py: 已有 Godot 实例在运行 —— 按项目纪律禁止多开") is not None)
+    check("exit code 75 被识别", rv.lock_reason("error: recipe `visual` failed with exit code 75") is not None)
+    check("正常 PASS 不误判", rv.lock_reason("visual.py: PASS  grid=0.0%") is None)
+    check("正常 FAIL 不误判", rv.lock_reason("visual.py: FAIL  grid=9.0%") is None)
+    check("空串不误判", rv.lock_reason("") is None)
+    # 端到端：justfile 里模拟锁冲突，visual_probe 必须给 gap 而不是 fail
+    root = os.path.join(tmp, "t33")
+    os.makedirs(root)
+    with open(os.path.join(root, "justfile"), "w", encoding="utf-8") as fh:
+        fh.write('visual:\n\t@echo "godot_lock.py: 已有 Godot 实例在运行"; exit 75\n')
+    got = rv.visual_probe(root, timeout=60)
+    check("锁冲突时 visual_probe 判 gap", got["status"] == "gap", got.get("status"))
+    check("detail 点明是锁", "单实例锁" in (got.get("detail") or ""), got.get("detail"))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -976,7 +993,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason):
             fn(tmp)
             print()
     if FAILS:
@@ -984,7 +1001,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（32 组全部通过）")
+    print("RESULT: PASS（33 组全部通过）")
     return 0
 
 

@@ -332,6 +332,12 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 |---|---|---|
 | `PASS grid=0.0%` | `pass` | 算 |
 | `FAIL grid=9.0%` | `fail`（缺口写「截图回归失败：…」） | **不算**，也不提交 |
+| `godot_lock.py: 已有 Godot 实例在运行` | `gap`（「锁被占用，本轮没测到画面」） | 算，但不冒充结论 |
+
+> 锁冲突是环境忙，不是画面结论。2026-12-07 实测：另一会话的 `probe_arm2.gd` 让 mota-preview 的 build 直接 exit 75，
+> 此时 visual/e2e 的输出无论说什么都不能当成「画面变了」。基线文件（`.e2e/baseline.*`）在提交白名单里——
+> 不提交它，「画面稳定」的证据就只活在当前这台机器上。
+
 | `GAP —— 没有 ready.png` | `gap`（缺口写「截图回归未验」） | 算，但在表里露出来 |
 
 默认不开（慢，每个游戏 30~60s）；要按「截图回归稳定」这个标准验收时才开。

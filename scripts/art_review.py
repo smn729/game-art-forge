@@ -134,6 +134,22 @@ def asset_gaps(counts: dict, declared_by_kind) -> list:
 VISUAL_MARKS = ("PASS", "FAIL", "GAP")
 
 
+LOCK_MARK = "单实例锁"
+LOCK_HINTS = ("exit code 75", "已有 Godot 实例在运行")
+
+
+def lock_reason(text: str) -> str:
+    """输出里看得见 Godot 单实例锁冲突 —— 这不是画面结论，是环境忙。"""
+    if not text:
+        return None
+    if LOCK_MARK in text:
+        return "Godot 单实例锁被占用（另一个会话在跑），本轮没测到画面"
+    for hint in LOCK_HINTS:
+        if hint in text:
+            return "Godot 单实例锁被占用（另一个会话在跑），本轮没测到画面"
+    return None
+
+
 def parse_visual(text: str) -> dict:
     """从 `just visual` 的输出里取结论。纯函数，方便单测。"""
     last = ""
@@ -165,7 +181,14 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
         return {"status": "none", "detail": "本机没有 just"}
     except subprocess.TimeoutExpired:
         return {"status": "gap", "detail": "visual 超时（%ds）" % timeout}
-    info = parse_visual((proc.stdout or "") + (proc.stderr or ""))
+    blob = (proc.stdout or "") + (proc.stderr or "")
+    info = parse_visual(blob)
+    busy = lock_reason(blob)
+    if busy is not None:
+        # 机器级 Godot 锁被别的会话占着时，visual/e2e 根本没跑起来，
+        # 这时候不管它打印了什么都不是画面结论（2026-12-07 实测：另一会话的
+        # probe_arm2.gd 让 mota-preview 的 build 直接 exit 75）。
+        return {"status": "gap", "detail": busy}
     if info["status"] == "none":
         info["status"] = "gap"
         info["detail"] = info["detail"] or "visual 没给出 PASS/FAIL/GAP（rc=%d）" % proc.returncode
@@ -226,6 +249,8 @@ def run_one(game_dir: str) -> dict:
 ART_FILES = (
     "design/art-brief.json", "design/ui-spec.json", "design/ui-screens.json",
     "assets/ui/ui-plan.json", "ui/theme.tres", "ui/theme.manifest.json",
+    # 截图回归基线：不提交它，「画面稳定」这条证据就只活在当前这台机器的磁盘上
+    ".e2e/baseline.json", ".e2e/baseline.png", ".e2e/baseline-assets.json",
 )
 ART_DIRS = ("scenes/ui",)          # 目录内有 .art-forge-generated 标记，整目录都属于本流水线
 PROJECT_FILE = "project.godot"
