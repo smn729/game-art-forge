@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.13.1",
+  "version": "1.13.2",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -184,7 +184,9 @@
         "never": "有 ready.png 无 baseline.json",
         "no_ready": "连 ready.png 都没有"
       },
-      "status_priority": "unverified 排在 done 之前，复查会继续挑它"
+      "status_priority": "unverified 排在 done 之前，复查会继续挑它",
+      "measured_wins": "stage 只是元数据，可能滞后于实际进度：skeleton 但截图回归实测 PASS 时不再记未验（i-am-rich-and-good 就是玩法早写完、stage 还停在 skeleton）",
+      "status_view": "--status 对账本里已记 visual=pass 的游戏会带上 --with-visual 重量，否则会用「没测」把实测结果判回未验"
     },
     "protocol_driven": {
       "why": "e2e 盲点 canvas 几何中心等于假设按钮在正中央；i-am-rich 按钮在右上角，曾被误判为输入链路断了",

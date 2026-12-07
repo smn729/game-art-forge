@@ -448,6 +448,10 @@ func _update_web_probe(delta: float) -> void:
 | 截图回归 FAIL | `blocked` | 「截图回归失败：…」 | 画面真的变了，要人看 |
 | 连 `ready.png` 都没有 | 不变 | — | 单独记在 `base=no_ready` 列 |
 
+**stage 只是元数据，可能滞后**：`game.json.stage` 写 `skeleton` 但截图回归实测已经 PASS 时，不记未验 ——
+i-am-rich-and-good 玩法早就写完、stage 还停在骨架值。判断依据永远是实测结论，不是自报标签。
+同理 `--status` 对账本里已记 `visual=pass` 的游戏会带上重量，否则会用「没测」把实测结果判回未验。
+
 `unverified` 与 `blocked` 必须分开：前者是「没法验」，后者是「验出来坏了」。混在一起会让人误以为要返工美术。
 状态表新增 `base` 列（`ok` / `never` / `no_ready`），用来区分「偶发没测到」与「基线从来没建过」。
 

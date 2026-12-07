@@ -1124,7 +1124,7 @@ def t37_stage_split(tmp):
     check("有 baseline 是 ok", rv.baseline_state(root) == "ok", rv.baseline_state(root))
 
     got = rv.measure(root, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
-    check("skeleton 不判达标", got["done"] is False, str(got["gaps"]))
+    check("skeleton 且没测画面时判未验", got["done"] is False, str(got["gaps"]))
     check("skeleton 记为未验", got["unverified"] is True, "")
     check("skeleton 的缺口点明未验", any("stage=skeleton" in g for g in got["gaps"]), str(got["gaps"]))
     check("decide_final_status 给 unverified",
@@ -1139,6 +1139,19 @@ def t37_stage_split(tmp):
     check("基线从未建立也算未验", got2["unverified"] is True and got2["done"] is False, str(got2["gaps"]))
     check("缺口写明基线从未建立",
           any("基线从未建立" in g for g in got2["gaps"]), str(got2["gaps"]))
+
+    # stage 只是元数据，可能滞后：skeleton 但截图回归实测 PASS → 不该继续记未验
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t37","stage":"skeleton"}')
+    with open(os.path.join(root, "justfile"), "w", encoding="utf-8") as fh:
+        fh.write('visual:\n\t@echo "visual.py: PASS  grid=0.0% region=0.0 color=0.0%"\n')
+    got3 = rv.measure(root, with_visual=True,
+                      theme_probe=lambda d: (0, ""),
+                      wire_probe=lambda d: {"wired": True})
+    check("skeleton 但画面实测通过就不记未验",
+          got3["unverified"] is False, str(got3["gaps"]))
+    check("skeleton 但画面通过后不再写未验缺口",
+          not any("stage=skeleton" in g for g in got3["gaps"]), str(got3["gaps"]))
 
 def main() -> int:
     print("game-art-forge 推导层回归\n")

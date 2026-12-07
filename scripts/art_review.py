@@ -328,9 +328,17 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     if stage in SKELETON_STAGES:
         # skeleton 是脚手架，玩法还没写，交互检查必然零变化（e2e 恒 4 pass / 3 fail）。
         # 它的「截图回归」不是失败，而是**无从验证** —— 如实记未验，不得记达标。
-        gaps = [g for g in gaps if not g.startswith("截图回归失败")]
-        gaps.append("截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）")
-        unverified = True
+        #
+        # 但如果实测已经 PASS（截图回归真跑通了），就不该继续记未验：
+        # stage 只是 game.json 里的元数据，可能滞后于实际进度
+        # （i-am-rich-and-good 玩法早就写完，stage 还停在 skeleton）。
+        # 判断依据永远是实测结论，不是自报标签。
+        if visual.get("status") == "pass":
+            pass
+        else:
+            gaps = [g for g in gaps if not g.startswith("截图回归失败")]
+            gaps.append("截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）")
+            unverified = True
     elif base == "never":
         gaps.append("截图回归未验（基线从未建立）")
         unverified = True
@@ -576,7 +584,12 @@ def render_status(games_dir: str, state: dict) -> None:
     rows = []
     summary = {}
     for item in games:
-        fact = measure(item["dir"])
+        # 状态表默认不跑 visual（慢）。但如果账本里已经记了实测 PASS，
+        # 就别用「没测」把它判回未验 —— 那会让跑过 --with-visual 的结果白费
+        # （实测：i-am-rich 实测 PASS 后，--status 仍显示 unverified）。
+        fact = measure(item["dir"], with_visual=True) if (
+            (state["games"].get(item["id"]) or {}).get("visual", {}).get("status") == "pass"
+        ) else measure(item["dir"])
         record = state["games"].get(item["id"]) or {}
         status = record.get("status") or ("done" if fact["done"] else "todo")
         # 磁盘事实优先于记录：记录说 done 但磁盘缺件 → 按事实重判
