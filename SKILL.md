@@ -548,6 +548,16 @@ func _update_web_probe(delta: float) -> void:
 
 `viewport_w/h` 必须写真实视口，e2e 靠它把坐标映射到页面。
 
+### 5.0.0 批量跑要轮流挑，别让一个游戏吃掉整批
+
+`--rounds N --force` 的排序键是 **`(本批已跑次数, 优先级, last_run, id)`**。
+
+初版只有 `(优先级, last_run, id)`，于是 `--rounds 12 --force` 实测 **12 轮全打在同一个
+`unverified` 游戏上**（afterlight-survival），其余 11 个一次没碰——跑完一轮 `last_run`
+变了，但优先级没变，下一轮还是它。
+
+`rounds_this_batch` 与 `_last_target` 是**本批临时数据**，落盘前清掉；账本只记游戏真实进展。
+
 ### 5.0.1 基线必须是自己游戏的画面
 
 视觉基线是「这个游戏自己的画面」。一旦串成别的游戏的截图，`just visual` 就是在拿两个游戏的画面互比，

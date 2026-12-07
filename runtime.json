@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.23.1",
+  "version": "1.24.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -234,6 +234,13 @@
       "measured": "afterlight-survival 场景 2 / mota-preview 3 / zombie-siege 3；三者 theme.tres 有、接线有、undersized 0、art_forge all PASS_WITH_WARN",
       "status": "unverified（只记「截图回归未验（stage=skeleton，玩法未实现）」一条缺口）",
       "not_a_defect": "生成的 scenes/ui/*.tscn 不被 art_derive 当输入（.art-forge-generated 标记），所以 brief.screens=0 是设计如此，不是漏读"
+    },
+    "batch_rotation": {
+      "bug": "pick_next 的排序键原来只有 (优先级, last_run, id)，--force 下优先级最高的游戏会吃掉整批轮次",
+      "measured": "--rounds 12 --force 实测 12 轮全打在 afterlight-survival（unverified）上，其余 11 个一次没碰",
+      "fix": "排序键改为 (本批已跑次数, 优先级, last_run, id) —— 没跑过的永远先跑，都跑过一轮后才按优先级 + last_run 决定",
+      "state_hygiene": "rounds_this_batch 与 _last_target 是本批临时数据，落盘前清掉，账本只记游戏真实进展",
+      "regression": "T50 首版没抓到（三个游戏同优先级），补了「优先级不同时没跑过的仍优先」两条"
     }
   },
   "derive": {

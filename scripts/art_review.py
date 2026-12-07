@@ -627,13 +627,19 @@ def pick_next(state: dict, games: list, force: bool, only: str | None,
             # 磁盘事实可能被外部改过：done 也要看是否又缺件了
             if measure(item["dir"], twin_of=twins.get(item["id"]))["done"]:
                 continue
-        candidates.append((STATUS_PRIORITY.get(status, 5),
+        # 排序键：(本批已跑次数, 优先级, 上次运行时间, id)
+        # **本批已跑次数必须排第一**：优先级排第一的话，`--force` 下
+        # 优先级高的游戏会吃掉整批轮次（2026-12-08 实测：12 轮全打在
+        # afterlight-survival 上，其余 11 个一次没碰）。
+        # 没跑过的永远先跑；都跑过一轮后才按优先级 + last_run 决定。
+        candidates.append((int(record.get("rounds_this_batch") or 0),
+                           STATUS_PRIORITY.get(status, 5),
                            record.get("last_run") or 0,
                            item["id"], item))
     if not candidates:
         return None
     candidates.sort()
-    return candidates[0][3]
+    return candidates[0][4]
 
 
 def decide_final_status(gate_status: str, after_done: bool,
@@ -707,7 +713,13 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
         print("  " + note)
 
     state["games"][target["id"]] = record
-    save_state(games_dir, state)
+    state["_last_target"] = target["id"]
+    # `_last_target` 与 `rounds_this_batch` 是本批次内的临时数据，
+    # 落盘前清掉 —— 账本只记「游戏真实进展」，不记批内调度状态。
+    for row in (state.get("games") or {}).values():
+        row.pop("rounds_this_batch", None)
+    payload = {k: v for k, v in state.items() if not k.startswith("_")}
+    save_state(games_dir, payload)
 
     label = {"done": "完成", "blocked": "闸门未过", "env_gap": "环境缺口",
              "error": "出错"}.get(status, status)
@@ -792,11 +804,21 @@ def main(argv: list[str]) -> int:
         return EXIT_INPUT
 
     did_any = False
+    # 本批次内的计数只活在进程里：不写进账本，避免污染「上次运行时间」的语义。
+    # 没有它的话 `--rounds N --force` 会反复挑同一个优先级最高的游戏
+    # （2026-12-08 实测 12 轮全打在 afterlight-survival 上）。
+    batch_counts: dict = {}
     for index in range(max(1, args.rounds)):
         print("\n===== 第 %d/%d 轮 =====" % (index + 1, max(1, args.rounds)))
+        for game_id, record in (state.get("games") or {}).items():
+            record["rounds_this_batch"] = batch_counts.get(game_id, 0)
         did_work, _status = run_round(games_dir, state, args.force, args.only,
                                       args.dry_run, args.with_visual,
                                       find_baseline_twins(scan_games(games_dir)))
+        if did_work and _status is not None:
+            target_id = state.get("_last_target")
+            if target_id:
+                batch_counts[target_id] = batch_counts.get(target_id, 0) + 1
         if not did_work:
             break
         did_any = True

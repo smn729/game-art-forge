@@ -1608,6 +1608,70 @@ def t49_skeleton_ui_complete(tmp):
     check("美术三件齐就不报缺件",
           not any(g.startswith("缺 ") for g in got["gaps"]), str(got["gaps"]))
 
+def t50_batch_rotation(tmp):
+    """--rounds N 必须轮流挑游戏，不能反复挑同一个。"""
+    print("T50 批内轮转")
+    import art_review as rv
+
+    games = []
+    for name in ("aaa", "bbb", "ccc"):
+        root = os.path.join(tmp, "t50", name)
+        os.makedirs(os.path.join(root, "design"))
+        os.makedirs(os.path.join(root, "ui"))
+        os.makedirs(os.path.join(root, "assets", "fonts"))
+        open(os.path.join(root, "assets", "fonts", "NotoSansSC-Regular.otf"), "wb").close()
+        with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"id":"%s","stage":"skeleton"}' % name)
+        for rel, text in (
+            ("design/art-brief.json",
+             '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}'),
+            ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+            ("ui/theme.tres", '[gd_resource type="Theme"]\n'),
+        ):
+            with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        with open(os.path.join(root, "project.godot"), "w", encoding="utf-8") as fh:
+            fh.write('[gui]\ntheme/custom="res://ui/theme.tres"\n')
+        games.append({"id": name, "dir": root})
+
+    # 三个都是 unverified（同优先级），第一次应该挑 aaa
+    state = {"games": {g["id"]: {"status": "unverified", "last_run": 0} for g in games}}
+    first = rv.pick_next(state, games, force=True, only=None)
+    check("首次挑优先级最高的第一个", first["id"] == "aaa", first["id"])
+
+    # 标记 aaa 已在本批跑过 1 次，第二次应轮到 bbb
+    state["games"]["aaa"]["rounds_this_batch"] = 1
+    second = rv.pick_next(state, games, force=True, only=None)
+    check("跑过的让位给没跑过的", second["id"] == "bbb", second["id"])
+
+    state["games"]["bbb"]["rounds_this_batch"] = 1
+    third = rv.pick_next(state, games, force=True, only=None)
+    check("继续轮转到 ccc", third["id"] == "ccc", third["id"])
+
+    # 全部跑过一遍后，回到 last_run 最旧的那个
+    state["games"]["ccc"]["rounds_this_batch"] = 1
+    state["games"]["bbb"]["last_run"] = 100
+    state["games"]["ccc"]["last_run"] = 200
+    fourth = rv.pick_next(state, games, force=True, only=None)
+    check("一轮之后按 last_run 最旧的优先", fourth["id"] == "aaa", fourth["id"])
+
+    # 关键回归：优先级不同时，「没跑过的」仍然优先于「优先级高但已跑过」
+    # —— 初版排序键把优先级放前面，等于没修（T50 首版漏掉了这条）
+    state2 = {"games": {
+        "aaa": {"status": "unverified", "last_run": 0, "rounds_this_batch": 1},
+        "bbb": {"status": "done", "last_run": 0},
+        "ccc": {"status": "done", "last_run": 0},
+    }}
+    got = rv.pick_next(state2, games, force=True, only=None)
+    check("没跑过的优先于优先级高的", got["id"] == "bbb", got["id"])
+
+    # 都跑过一轮后，才轮到优先级说话
+    state2["games"]["bbb"]["rounds_this_batch"] = 1
+    state2["games"]["ccc"]["rounds_this_batch"] = 1
+    got2 = rv.pick_next(state2, games, force=True, only=None)
+    check("全跑过一轮后优先级生效", got2["id"] == "aaa", got2["id"])
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1616,7 +1680,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation):
             fn(tmp)
             print()
     if FAILS:
@@ -1624,7 +1688,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（49 组全部通过）")
+    print("RESULT: PASS（50 组全部通过）")
     return 0
 
 
