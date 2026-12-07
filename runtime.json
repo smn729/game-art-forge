@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -185,6 +185,16 @@
         "no_ready": "连 ready.png 都没有"
       },
       "status_priority": "unverified 排在 done 之前，复查会继续挑它"
+    },
+    "protocol_driven": {
+      "why": "e2e 盲点 canvas 几何中心等于假设按钮在正中央；i-am-rich 按钮在右上角，曾被误判为输入链路断了",
+      "reads": [
+        "render_game_to_text().test_actions（点哪里）",
+        "test_keys（按哪个键）"
+      ],
+      "fallback": "没有探针才回落盲点中心 / Space（老游戏不受影响）",
+      "coord": "先 Emulation.setDeviceMetricsOverride 对齐游戏视口再 1:1 派发；画布被 stretch 拉伸时视口坐标与页面坐标不是一个比例",
+      "owner": "/Volumes/SeagateDisk/dsh_data/games/_tools/e2e.py（共用检查器，本技能只依赖不改）"
     }
   },
   "derive": {

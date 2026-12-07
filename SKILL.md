@@ -398,6 +398,45 @@ python3 scripts/art_review.py --games-dir /path/to/games --rounds 5
   （2026-12-07 实测踩过：整目录 add 把另一个会话未提交的 17 个素材文件一起提交了，已 `git reset` 回退。）
 - 仓库一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏。
 
+### 5.0 截图回归靠什么判定
+
+`just visual` 比的是 `ready.png`（任何输入之前抓的确定性起始帧）与基线。交互检查走的是共用检查器
+`_tools/e2e.py`，它的「点哪里」有两个来源：
+
+| 来源 | 何时用 | 说明 |
+|---|---|---|
+| 游戏自报 `render_game_to_text().test_actions` / `test_keys` | 游戏实现了探针 | 按游戏自己声明的坐标与键位派发 |
+| 盲点 canvas 几何中心 / 硬编码 Space | 没实现探针 | 老游戏回落路径，不放松约束 |
+
+**为什么需要协议驱动**：盲点中心等于假设「按钮在正中央」。i-am-rich-and-good 的按钮在右上角、
+卡牌在 y=350，中心落在空档位上，于是「输入链路正常」被误判成「断了」（2026-12-08 实测 4 pass / 3 fail）。
+坐标还要注意 stretch：画布被拉伸成 1280×900 而游戏视口是 640×480，直接点会偏一倍。
+
+**探针写法**（GDScript，Web 专用）：
+
+```gdscript
+func _install_web_probe() -> void:
+    if not OS.has_feature("web"): return
+    var window = JavaScriptBridge.get_interface("window")
+    if window == null: return
+    JavaScriptBridge.eval(
+        "window.render_game_to_text = function(){ return window.__GAME_STATE__ || '{}'; };")
+    window.__GAME_READY__ = true
+
+func _update_web_probe(delta: float) -> void:
+    if not OS.has_feature("web"): return
+    _probe_accum += delta
+    if _probe_accum < 0.1: return
+    _probe_accum = 0.0
+    JavaScriptBridge.eval("window.__GAME_STATE__ = " + JSON.stringify({
+        "viewport_w": 640, "viewport_h": 480,
+        "test_actions": [{"kind": "tap", "pos": [478, 34], "intent": "buy_pack"}],
+        "test_keys": [{"key": "b", "code": "KeyB", "vk": 66, "label": "B 买卡包"}],
+    }) + ";")
+```
+
+`viewport_w/h` 必须写真实视口，e2e 靠它把坐标映射到页面。
+
 ### 5.1 达标分档（stage / 基线）
 
 账本里的 `done` 只有一种含义：**美术齐、主题最新、已接线、闸门过、截图回归实测通过**。其余分档：
