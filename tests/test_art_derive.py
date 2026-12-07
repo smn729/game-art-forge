@@ -1127,6 +1127,8 @@ def t37_stage_split(tmp):
     check("skeleton 且没测画面时判未验", got["done"] is False, str(got["gaps"]))
     check("skeleton 记为未验", got["unverified"] is True, "")
     check("skeleton 的缺口点明未验", any("stage=skeleton" in g for g in got["gaps"]), str(got["gaps"]))
+    check("skeleton 的截图缺口只报一条",
+          sum(1 for g in got["gaps"] if "截图回归" in g) == 1, str(got["gaps"]))
     check("decide_final_status 给 unverified",
           rv.decide_final_status("done", False, True) == "unverified", "")
 
