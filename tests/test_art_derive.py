@@ -1096,6 +1096,50 @@ def t36_backend_sticky(tmp):
     check("降级后保持 procedural", {c["id"]: c["backend"] for c in after["components"]}
           ["panel.default"] == "procedural", "")
 
+def t37_stage_split(tmp):
+    """按 stage 分档：skeleton 记未验、基线从未建立单列，都不得记达标。"""
+    print("T37 stage 分档与基线状态")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t37")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "ui"))
+    with open(os.path.join(root, "design", "art-brief.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}')
+    with open(os.path.join(root, "design", "ui-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"schema_version":1,"components":[]}')
+    with open(os.path.join(root, "ui", "theme.tres"), "w", encoding="utf-8") as fh:
+        fh.write('[gd_resource type="Theme"]\n')
+
+    check("没有 game.json 时 stage 为空", rv.read_stage(root) == "", rv.read_stage(root))
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t37","stage":"skeleton"}')
+    check("读得出 stage=skeleton", rv.read_stage(root) == "skeleton", rv.read_stage(root))
+
+    check("没有 .e2e 时基线是 no_ready", rv.baseline_state(root) == "no_ready", rv.baseline_state(root))
+    os.makedirs(os.path.join(root, ".e2e"))
+    open(os.path.join(root, ".e2e", "ready.png"), "wb").close()
+    check("有 ready 没 baseline 是 never", rv.baseline_state(root) == "never", rv.baseline_state(root))
+    open(os.path.join(root, ".e2e", "baseline.json"), "w").close()
+    check("有 baseline 是 ok", rv.baseline_state(root) == "ok", rv.baseline_state(root))
+
+    got = rv.measure(root, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
+    check("skeleton 不判达标", got["done"] is False, str(got["gaps"]))
+    check("skeleton 记为未验", got["unverified"] is True, "")
+    check("skeleton 的缺口点明未验", any("stage=skeleton" in g for g in got["gaps"]), str(got["gaps"]))
+    check("decide_final_status 给 unverified",
+          rv.decide_final_status("done", False, True) == "unverified", "")
+
+    # 非 skeleton 但基线从未建立 → 也是未验，不是 done
+    os.remove(os.path.join(root, "game.json"))
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t37","stage":"prototype"}')
+    os.remove(os.path.join(root, ".e2e", "baseline.json"))
+    got2 = rv.measure(root, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
+    check("基线从未建立也算未验", got2["unverified"] is True and got2["done"] is False, str(got2["gaps"]))
+    check("缺口写明基线从未建立",
+          any("基线从未建立" in g for g in got2["gaps"]), str(got2["gaps"]))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1104,7 +1148,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split):
             fn(tmp)
             print()
     if FAILS:
@@ -1112,7 +1156,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（36 组全部通过）")
+    print("RESULT: PASS（37 组全部通过）")
     return 0
 
 

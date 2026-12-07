@@ -398,6 +398,20 @@ python3 scripts/art_review.py --games-dir /path/to/games --rounds 5
   （2026-12-07 实测踩过：整目录 add 把另一个会话未提交的 17 个素材文件一起提交了，已 `git reset` 回退。）
 - 仓库一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏。
 
+### 5.1 达标分档（stage / 基线）
+
+账本里的 `done` 只有一种含义：**美术齐、主题最新、已接线、闸门过、截图回归实测通过**。其余分档：
+
+| 情形 | status | 缺口写法 | 含义 |
+|---|---|---|---|
+| `game.json.stage == "skeleton"` | `unverified` | 「截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）」 | 美术做完了，玩法还没写，交互检查必然零变化 |
+| 非 skeleton 但有 `ready.png` 无 `baseline.json` | `unverified` | 「截图回归未验（基线从未建立）」 | e2e 跑得动，但从没建过基线 |
+| 截图回归 FAIL | `blocked` | 「截图回归失败：…」 | 画面真的变了，要人看 |
+| 连 `ready.png` 都没有 | 不变 | — | 单独记在 `base=no_ready` 列 |
+
+`unverified` 与 `blocked` 必须分开：前者是「没法验」，后者是「验出来坏了」。混在一起会让人误以为要返工美术。
+状态表新增 `base` 列（`ok` / `never` / `no_ready`），用来区分「偶发没测到」与「基线从来没建过」。
+
 ## 6. 已知边界（照实说）
 
 - **素材生成需显式 `--dispatch`**，且需要人工补 `desc`；自动 desc 只够过校验。

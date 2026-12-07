@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.12.2",
+  "version": "1.13.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -174,7 +174,18 @@
       "截图回归失败",
       "theme.tres 过期",
       "主题没接进"
-    ]
+    ],
+    "stage_split": {
+      "why": "skeleton 是脚手架（玩法未实现），e2e 的交互检查必然零变化；把它记成 blocked 会让人以为美术要返工",
+      "skeleton": "status=unverified，缺口写「stage=skeleton，玩法未实现，等逻辑补齐后建基线」，不得记 done",
+      "baseline_never": "非 skeleton 但 .e2e/baseline.json 不存在（ready.png 在）→ 也是 unverified，缺口写「基线从未建立」",
+      "baseline_states": {
+        "ok": "有 baseline.json",
+        "never": "有 ready.png 无 baseline.json",
+        "no_ready": "连 ready.png 都没有"
+      },
+      "status_priority": "unverified 排在 done 之前，复查会继续挑它"
+    }
   },
   "derive": {
     "derived_background": {

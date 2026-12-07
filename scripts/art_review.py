@@ -63,7 +63,8 @@ SPEC_REL = os.path.join("design", "ui-spec.json")
 THEME_REL = os.path.join("ui", "theme.tres")
 
 # 优先级：没开始的先做，其次失败的，最后已经在做的
-STATUS_PRIORITY = {"todo": 0, "error": 1, "blocked": 2, "env_gap": 3, "done": 9}
+STATUS_PRIORITY = {"todo": 0, "error": 1, "blocked": 2, "env_gap": 3,
+                   "unverified": 4, "done": 9}
 
 
 # --- 状态文件 --------------------------------------------------------------
@@ -100,6 +101,33 @@ def save_state(games_dir: str, state: dict) -> str:
 
 
 # --- 缺口测量（以磁盘事实为准）--------------------------------------------
+
+SKELETON_STAGES = ("skeleton",)
+
+
+def read_stage(game_dir: str) -> str:
+    """读 game.json 的 stage。没有或读不出就当空串（不猜）。"""
+    try:
+        with open(os.path.join(game_dir, "game.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return ""
+    stage = data.get("stage")
+    return str(stage) if isinstance(stage, str) else ""
+
+
+def baseline_state(game_dir: str) -> str:
+    """截图基线状态：`ok` / `never` / `no_ready`。
+
+    `never` 与 `no_ready` 必须分开：前者是「e2e 跑得动但基线从来没建过」，
+    后者是「连确定性起始帧都抓不到」。混成一个字符串会让人以为只是偶发没测到
+    （2026-12-08 实测：三个 skeleton 的 ready.png 早就有了，却仍报「没有 ready.png」）。
+    """
+    shots = os.path.join(game_dir, ".e2e")
+    if not os.path.isfile(os.path.join(shots, "baseline.json")):
+        return "never" if os.path.isfile(os.path.join(shots, "ready.png")) else "no_ready"
+    return "ok"
+
 
 def scan_games(games_dir: str) -> list:
     out = []
@@ -294,8 +322,21 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
         gaps.append("截图回归未验：%s" % visual["detail"])
 
     # 「缺 xxx」是硬缺口；截图回归失败也是硬缺口（画面真的变了）。
-    done = not any(is_hard_gap(g) for g in gaps)
-    return {"gaps": gaps, "counts": counts, "visual": visual, "done": done}
+    stage = read_stage(game_dir)
+    base = baseline_state(game_dir)
+    unverified = False
+    if stage in SKELETON_STAGES:
+        # skeleton 是脚手架，玩法还没写，交互检查必然零变化（e2e 恒 4 pass / 3 fail）。
+        # 它的「截图回归」不是失败，而是**无从验证** —— 如实记未验，不得记达标。
+        gaps = [g for g in gaps if not g.startswith("截图回归失败")]
+        gaps.append("截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）")
+        unverified = True
+    elif base == "never":
+        gaps.append("截图回归未验（基线从未建立）")
+        unverified = True
+    done = not any(is_hard_gap(g) for g in gaps) and not unverified
+    return {"gaps": gaps, "counts": counts, "visual": visual, "done": done,
+            "stage": stage, "baseline": base, "unverified": unverified}
 
 
 # --- 一轮 ------------------------------------------------------------------
@@ -449,12 +490,19 @@ def pick_next(state: dict, games: list, force: bool, only: str | None) -> dict |
     return candidates[0][3]
 
 
-def decide_final_status(gate_status: str, after_done: bool) -> str:
+def decide_final_status(gate_status: str, after_done: bool,
+                        unverified: bool = False) -> str:
     """闸门过了不等于达标：截图回归失败/差件时降为 blocked。
 
     2026-12-07 实测踩到过：record 字典先按旧 status 构造，后面改的 status 只影响打印，
     账本里仍写 done —— 于是「截图回归失败」的游戏在表里显示为完成。
+
+    `unverified`（skeleton 玩法未实现 / 基线从未建立）单列一档，不叫 blocked：
+    blocked 是「做坏了」，unverified 是「美术做完了但没法验画面」，混在一起会
+    让人误以为需要返工美术。
     """
+    if gate_status == "done" and unverified:
+        return "unverified"
     if gate_status == "done" and not after_done:
         return "blocked"
     return gate_status
@@ -495,8 +543,11 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
         "gaps_after": after["gaps"],
         "counts": after["counts"],
         "visual": after.get("visual"),
+        # 基线状态单独记：`never`（e2e 能跑但从没建过基线）与 `no_ready`（抓不到起始帧）
+        # 是两种不同的「没验成」，混在一起会让人以为只是偶发没测到。
+        "baseline": baseline_state(target["dir"]),
     }
-    status = decide_final_status(status, after["done"])
+    status = decide_final_status(status, after["done"], after.get("unverified", False))
     record["status"] = status
     if status != "done":
         record["blocked_reason"] = "\n".join(result["tail"][-6:])
@@ -528,26 +579,33 @@ def render_status(games_dir: str, state: dict) -> None:
         fact = measure(item["dir"])
         record = state["games"].get(item["id"]) or {}
         status = record.get("status") or ("done" if fact["done"] else "todo")
-        # 磁盘事实优先于记录：记录说 done 但磁盘缺件 → 标成 todo
+        # 磁盘事实优先于记录：记录说 done 但磁盘缺件 → 按事实重判
         if status == "done" and not fact["done"]:
-            status = "stale(done但缺件)"
+            if fact.get("unverified"):
+                status = "unverified"
+            else:
+                status = "stale(done但缺件)"
         summary[status] = summary.get(status, 0) + 1
         rows.append((item["id"], status, len(fact["gaps"]), fact["counts"],
-                     record.get("last_run"), record.get("visual") or {}))
-    head = "%-22s %-16s %5s %6s %6s %4s %6s %s" % (
-        "game", "status", "gaps", "decl", "spr", "bg", "visual", "last_run")
+                     record.get("last_run"), record.get("visual") or {},
+                     baseline_state(item["dir"])))
+    head = "%-22s %-16s %5s %6s %6s %4s %6s %-7s %s" % (
+        "game", "status", "gaps", "decl", "spr", "bg", "visual", "base", "last_run")
     print(head)
     print("-" * len(head))
-    for game_id, status, gap_count, counts, last_run, visual in rows:
+    for game_id, status, gap_count, counts, last_run, visual, base in rows:
         stamp = "-" if not last_run else time.strftime("%m-%d %H:%M", time.localtime(last_run))
-        print("%-22s %-16s %5d %6d %6d %4d %6s %s" % (
+        print("%-22s %-16s %5d %6d %6d %4d %6s %-7s %s" % (
             game_id, status, gap_count, counts["declared"], counts["sprites"],
-            counts["backgrounds"], visual.get("status") or "-", stamp))
+            counts["backgrounds"], visual.get("status") or "-", base, stamp))
     print()
     print("汇总：" + "  ".join("%s=%d" % (k, v) for k, v in sorted(summary.items())))
     total = len(rows)
     finished = summary.get("done", 0)
     print("完成 %d / %d" % (finished, total))
+    if summary.get("unverified"):
+        print("未验 %d（美术已齐，但玩法没写/基线没建 —— 不是返工，是等逻辑）"
+              % summary["unverified"])
 
 
 def main(argv: list[str]) -> int:
