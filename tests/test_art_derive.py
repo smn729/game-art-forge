@@ -1062,6 +1062,40 @@ def t35_textured_backend(tmp):
     check("只给 textured 组件排产", [job["component"] for job in jobs] == ["a"], str(len(jobs)))
     check("输出路径落在 assets/ui/ui", jobs[0]["rel"] == "assets/ui/ui/a-normal.png", jobs[0]["rel"])
 
+def t36_backend_sticky(tmp):
+    """贴图后端是粘性的：不带 --textured 重跑不能把已切的游戏悄悄打回 Flat。"""
+    print("T36 贴图后端粘性")
+    import art_spec as asp
+    root = os.path.join(tmp, "t36")
+    os.makedirs(os.path.join(root, "design"))
+    brief = {"game_id": "t36", "ui": {"tokens": {"bg": "#10141A", "panel": "#1E2630",
+                                                 "text": "#EDEAE3", "accent": "#C8703C",
+                                                 "danger": "#D2554A", "ok": "#4E8C6A"},
+                                      "components": [{"id": "panel.default", "kind": "panel"},
+                                                     {"id": "label.default", "kind": "label"}]},
+             "rendering": {"base_resolution": [1280, 720]}}
+
+    first = asp.build_spec(brief, root, textured=True)
+    asp.write_spec(root, first)
+    backends = {c["id"]: c["backend"] for c in first["components"]}
+    check("--textured 切过去", backends["panel.default"] == "textured", str(backends))
+    check("label 不切（贴图就是字）", backends["label.default"] == "procedural", str(backends))
+
+    again = asp.build_spec(brief, root)      # 不带 --textured
+    kept = {c["id"]: c["backend"] for c in again["components"]}
+    check("不带 --textured 仍保持贴图", kept["panel.default"] == "textured", str(kept))
+    check("粘性只对贴图组件生效", kept["label.default"] == "procedural", str(kept))
+
+    forced = asp.build_spec(brief, root, force_procedural=True)
+    down = {c["id"]: c["backend"] for c in forced["components"]}
+    check("--procedural 能显式降级", down["panel.default"] == "procedural", str(down))
+
+    # 降级后不会自己跳回来
+    asp.write_spec(root, forced)
+    after = asp.build_spec(brief, root)
+    check("降级后保持 procedural", {c["id"]: c["backend"] for c in after["components"]}
+          ["panel.default"] == "procedural", "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1070,7 +1104,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky):
             fn(tmp)
             print()
     if FAILS:
@@ -1078,7 +1112,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（35 组全部通过）")
+    print("RESULT: PASS（36 组全部通过）")
     return 0
 
 

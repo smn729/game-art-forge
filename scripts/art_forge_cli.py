@@ -131,12 +131,15 @@ def stage_derive(game_dir: str, write: bool) -> int:
     return rc
 
 
-def stage_spec(game_dir: str, write: bool, textured: bool = False) -> int:
+def stage_spec(game_dir: str, write: bool, textured: bool = False,
+               procedural: bool = False) -> int:
     args = ["--game-dir", game_dir]
     if write:
         args.append("--write")
     if textured:
         args.append("--textured")
+    if procedural:
+        args.append("--procedural")
     rc, out = _run("art_spec.py", args)
     _echo("spec(art_spec)", rc, out)
     if rc != EXIT_PASS:
@@ -365,7 +368,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
     parser.add_argument("--check", action="store_true", help="theme 只校验不生成")
     parser.add_argument("--textured", action="store_true",
-                        help="圆角容器走九宫格贴图（默认全 StyleBoxFlat）")
+                        help="圆角容器走九宫格贴图（切过就保持，除非 --procedural）")
+    parser.add_argument("--procedural", action="store_true",
+                        help="强制退回 StyleBoxFlat")
     parser.add_argument("--with-gate", action="store_true",
                         help="screen 阶段同时跑结构闸门与 Godot 实载")
     parser.add_argument("--dispatch", action="store_true",
@@ -385,7 +390,8 @@ def main(argv: list[str]) -> int:
     if args.stage == "derive":
         return stage_derive(game_dir, args.write)
     if args.stage == "spec":
-        return stage_spec(game_dir, args.write, textured=args.textured)
+        return stage_spec(game_dir, args.write, textured=args.textured,
+                          procedural=args.procedural)
     if args.stage == "texture":
         return stage_texture(game_dir, args.write)
     if args.stage == "theme":
@@ -407,7 +413,8 @@ def main(argv: list[str]) -> int:
 
     # all
     codes = [stage_derive(game_dir, args.write)]
-    codes.append(stage_spec(game_dir, args.write, textured=args.textured))
+    codes.append(stage_spec(game_dir, args.write, textured=args.textured,
+                            procedural=args.procedural))
     codes.append(stage_texture(game_dir, args.write))
     if any(c in (EXIT_INPUT, EXIT_ENV_GAP) for c in codes):
         print("\nart_forge: 前序阶段失败，停止（不跳过闸门）")

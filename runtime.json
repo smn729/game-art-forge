@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -230,6 +230,7 @@
     ],
     "switch": "art_forge_cli.py spec --textured / all --textured（默认全 procedural）",
     "gate": "ui_gate U4 切边 < 短边一半；ui_audit U11 运行时必须是 StyleBoxTexture 且纹理已加载",
-    "import_step": "texture 落盘后自动跑 vendor/godot_import.py；新 PNG 没有 .import 时 theme 阶段会整批 HARD"
+    "import_step": "texture 落盘后自动跑 vendor/godot_import.py；新 PNG 没有 .import 时 theme 阶段会整批 HARD",
+    "sticky": "切过贴图就保持：不带 --textured 重跑不会打回 StyleBoxFlat（否则 art_review 每轮都会静默降级 8 个游戏）；要降级必须显式 --procedural"
   }
 }

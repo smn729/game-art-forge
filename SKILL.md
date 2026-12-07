@@ -265,6 +265,11 @@ python3 scripts/art_forge_cli.py all --game-dir <游戏> --write --textured
 4. 新贴图必须先被 Godot 导入（生成 `.import`），`texture` 阶段落盘后自动跑一遍 `godot_import.py`；
    漏了这步 `theme` 会以「资源未导入」整批 HARD（dodge-runner 一次报 26 条）。
 
+**后端是粘性的**：`art_spec` 会读既有 `design/ui-spec.json` 的 `backend`，切过 `textured` 的组件在不带
+`--textured` 重跑时**保持贴图**。没有这条，`art_review` 每轮跑 `all --write`（不带 `--textured`）都会把
+8 个游戏静默打回 StyleBoxFlat —— 26 张 PNG 变孤儿，主题退回无质感版，而人完全看不出来。要降级必须显式
+`--procedural`。
+
 不做：label / separator 的贴图（label 的贴图就是字，separator 是一条线）。AI 生成的 UI 贴图源
 （`texture_source: forge`）尚未接，需 game-asset-forge 先扩 `ui_component` kind。
 

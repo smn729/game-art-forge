@@ -123,7 +123,30 @@ def _existing_sizes(game_dir: str) -> dict:
     return out
 
 
-def build_spec(brief: dict, game_dir: str, textured: bool = False) -> dict:
+def _existing_backends(game_dir: str) -> dict:
+    """读既有 ui-spec 的组件后端。
+
+    贴图后端是「一次切换、长期有效」的选择：不带 --textured 重跑 all
+    不能把已经切过去的游戏悄悄打回 StyleBoxFlat —— 那会让 26 张 PNG 变孤儿，
+    主题也退回无质感版本，而人完全看不出来（实测 stack-runner 就这么被降级过）。
+    要降级必须显式 --procedural。
+    """
+    path = os.path.join(os.path.abspath(game_dir), SPEC_REL)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            spec = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for comp in spec.get("components") or []:
+        backend = comp.get("backend")
+        if backend:
+            out[comp.get("id")] = backend
+    return out
+
+
+def build_spec(brief: dict, game_dir: str, textured: bool = False,
+               force_procedural: bool = False) -> dict:
     ui = brief.get("ui") or {}
     rendering = brief.get("rendering") or {}
     tokens = dict(ui.get("tokens") or {})
@@ -132,14 +155,22 @@ def build_spec(brief: dict, game_dir: str, textured: bool = False) -> dict:
     min_target = int(ui.get("min_target_px") or 44)
 
     existing = _existing_sizes(game_dir)
+    prior_backends = _existing_backends(game_dir)
     components = []
     for comp in ui.get("components") or []:
         kind = comp.get("kind") or ""
-        entry = {
-            "id": comp["id"],
-            "kind": kind,
-            "backend": comp.get("backend") or brief.get("backend") or "procedural",
-        }
+        backend = comp.get("backend") or brief.get("backend") or "procedural"
+        want_texture = kind in TEXTURED_KINDS and (
+            textured                                     # 本次显式要求
+            or prior_backends.get(comp["id"]) == "textured"  # 上次切过，粘住
+        )
+        if force_procedural:
+            backend = "procedural"
+        elif want_texture:
+            backend = "textured"
+        elif backend == "textured":
+            backend = "procedural"   # 非圆角类（label/separator）不该带贴图
+        entry = {"id": comp["id"], "kind": kind, "backend": backend}
         size = _size_for(kind, ref_w, ref_h, min_target)
         prior = existing.get(comp["id"])
         if size and prior:
@@ -147,7 +178,7 @@ def build_spec(brief: dict, game_dir: str, textured: bool = False) -> dict:
             size = [max(size[0], prior[0]), max(size[1], prior[1])]
         if size:
             entry["size"] = size
-        if textured and kind in TEXTURED_KINDS:
+        if entry["backend"] == "textured" and kind in TEXTURED_KINDS:
             entry["backend"] = "textured"
             entry["artifact"] = _texture_path(comp["id"])
             entry["nine_slice"] = True   # 具体切边由 ui_spec 按圆角+描边算
@@ -228,7 +259,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--textured", action="store_true",
-                        help="圆角容器走九宫格贴图（默认全 StyleBoxFlat）")
+                        help="圆角容器走九宫格贴图（切过就保持，除非 --procedural）")
+    parser.add_argument("--procedural", action="store_true",
+                        help="强制退回 StyleBoxFlat（会留下没人引用的贴图）")
     args = parser.parse_args(argv)
 
     game_dir = os.path.abspath(args.game_dir)
@@ -237,7 +270,8 @@ def main(argv: list[str]) -> int:
         return EXIT_INPUT
 
     brief = art_derive.derive(game_dir)
-    spec = build_spec(brief, game_dir, textured=args.textured)
+    spec = build_spec(brief, game_dir, textured=args.textured,
+                      force_procedural=args.procedural)
 
     if args.write:
         path, changed = write_spec(game_dir, spec)
