@@ -208,9 +208,14 @@ asset-spec 里没有 `background`、磁盘上也没有背景图时，`derive` �
 `design/art-brief.json` 的 `assets.derived`，并在 warnings 里留痕）。理由是你的边界：
 整个游戏美术都由这条流水线负责，没声明不等于不需要。
 
-`desc` 是确定性拼的，**必须显式写「no characters / no people / no text / no UI」**——
-2026-12-07 实测：第一版只写 `full-screen game background`，生成出来的是一张「一个人站在房间中央」，
-压根不是背景。补上排除项后重生成才得到空场景。
+`desc` 是确定性拼的，第一版只写 `full-screen game background`，生成出来是「一个人站在房间中央」，
+压根不是背景 —— 所以至少要显式写空场景。但**否定词不稳**：实测堆了
+`no text, no letters, no numbers, no signage` 之后，模型照样在暗底上画了「57 HORANVIK」大字；
+换成正面具体描述（`empty distant city skyline at night, layered building silhouettes fading into haze,
+wide establishing shot`）一次就对了。
+
+经验：**先给具体空场景，再补否定**；游戏名不要写进 desc（写进去更容易被画成标题字）。
+一条背景打回两三轮是正常的，别指望第一版就过。
 
 已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
 所以这是「兜底」，不会覆盖任何人的美术决定。

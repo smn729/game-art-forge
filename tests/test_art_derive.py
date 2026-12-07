@@ -691,7 +691,13 @@ def t24_godot_sh_guard(tmp: str) -> None:
         ok = subprocess.run([sh, "--version"], capture_output=True, text=True,
                             env=env, timeout=60, check=False)
         out = (ok.stdout or "") + (ok.stderr or "")
-        check("真 4.4.1 放行且版本正确", ok.returncode == 0 and out.strip().startswith("4.4.1"))
+        if ok.returncode == 75 or "单实例锁" in out:
+            # 别的会话正占着机器级 Godot 锁：这是环境状态，不是本仓库的失败，
+            # 按「样本不可用就 skip」处理，绝不伪造成 PASS 也不误判成 FAIL。
+            print("   skip：机器级 Godot 锁被占用（另一个会话在跑），本轮无法验正样本")
+        else:
+            check("真 4.4.1 放行且版本正确",
+                  ok.returncode == 0 and out.strip().startswith("4.4.1"), out.strip()[:80])
     else:
         print("   skip：本机没装 Godot_4.4.1.app")
 
@@ -816,7 +822,7 @@ def t27_derived_background(tmp):
     check("背景 id 固定", one["id"] == "bg-main", one["id"])
     check("背景显式排除人物", "no characters" in one["desc"], one["desc"])
     check("背景显式排除文字", "no text" in one["desc"], one["desc"])
-    check("背景带上游戏名", "落石闪避" in one["desc"], one["desc"])
+    check("背景不带游戏名原文（防模型画字）", "落石闪避" not in one["desc"], one["desc"])
     check("背景带上调色板", "#16213E" in one["desc"], one["desc"])
 
     brief = art_derive.derive(root)

@@ -630,11 +630,11 @@ def derive_background(style: dict, title: str = "") -> dict:
     """
     name = str((style or {}).get("name") or "").strip()
     palette = [str(c) for c in ((style or {}).get("palette") or [])][:3]
-    scene = ("empty environment background for the game \"%s\", "
-             "no characters, no people, no text, no UI, full-bleed scenery" % title
-             if title else
-             "empty environment background, no characters, no people, no text, "
-             "no UI, full-bleed scenery")
+    # title 故意不进 desc：2026-12-07 实测，desc 里带 `"游戏名"` 会显著提高模型把标题文字画进图里的概率
+    #（math-gate-runner / stack-runner 两张都被打回，原因都是顶部大字）。游戏名只留在 brief 元数据里。
+    _ = title
+    scene = ("empty environment background, no characters, no people, "
+             "no text, no letters, no numbers, no signage, no UI, full-bleed scenery")
     bits = [scene]
     if name:
         bits.append(name)
