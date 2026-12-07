@@ -603,6 +603,43 @@ def t22_wire(tmp: str) -> None:
           art_wire.check_wired(root3)["theme_exists"] is False)
 
 
+def t23_engine(tmp: str) -> None:
+    print("T23 引擎对齐：pin 与实际不符时不许报 PASS")
+    ok = art_wire.compare_versions("4.4.1", "4.4.1")
+    check("同版本判 ok", ok["ok"] is True and ok["error"] == "")
+
+    bad = art_wire.compare_versions("4.4.1", "4.7.2")
+    check("不同版本判 not ok", bad["ok"] is False)
+    check("错误里带双方版本", "4.4.1" in bad["error"] and "4.7.2" in bad["error"])
+    check("点明 build 会被拒", "build" in bad["error"])
+
+    root = os.path.join(tmp, "t23")
+    make_game(root, project_text='[application]\nconfig/name="t23"\n',
+              game_json={"id": "t23", "godot": "4.4.1"})
+
+    same = art_wire.check_engine(root, probe={"ok": True, "version": "4.4.1", "error": ""})
+    check("注入同版本判对齐", same["ok"] is True and same["pinned"] == "4.4.1")
+    check("带上 pin 来源", same.get("pin_source") == "godot")
+
+    drift = art_wire.check_engine(root, probe={"ok": True, "version": "4.7.2", "error": ""})
+    check("注入漂移判不一致", drift["ok"] is False)
+
+    noprobe = art_wire.check_engine(root, probe={"ok": False, "version": "", "error": "锁被占用"})
+    check("拿不到二进制版本时不崩", noprobe["ok"] is False and "锁被占用" in noprobe["error"])
+
+    # 未知 pin 要让解析器报错并且被兜住，而不是把整条链带崩
+    io.open(os.path.join(root, "game.json"), "w", encoding="utf-8").write(
+        json.dumps({"id": "t23", "godot": "9.9.9"}, ensure_ascii=False))
+    weird = art_wire.check_engine(root, probe={"ok": True, "version": "4.4.1", "error": ""})
+    check("未知 pin 被兜住", weird["ok"] is False and weird["error"])
+
+    # 活体探测：机器没装 Godot 时也必须给出错误而不是抛异常
+    live = art_wire.binary_version()
+    check("活体探测有结论（成功给版本 / 失败给原因）",
+          (live["ok"] and live["version"].count(".") == 2) or
+          (not live["ok"] and bool(live["error"])))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -610,7 +647,7 @@ def main() -> int:
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
-                   t19_screens, t20_tscn, t21_screen_gate, t22_wire):
+                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine):
             fn(tmp)
             print()
     if FAILS:
@@ -618,7 +655,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（22 组全部通过）")
+    print("RESULT: PASS（23 组全部通过）")
     return 0
 
 

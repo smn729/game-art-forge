@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -116,6 +116,13 @@
     "section": "gui",
     "key": "theme/custom",
     "value": "res://ui/theme.tres",
-    "note": "只改这一行，其余字节原样保留；幂等。设了项目主题后所有 Control 都吃 default_font/default_font_size，必须跑截图回归。"
+    "note": "只改这一行，其余字节原样保留；幂等。设了项目主题后所有 Control 都吃 default_font/default_font_size，必须跑截图回归。",
+    "engine_alignment": {
+      "why": "游戏 pin 的引擎版本与机器实际二进制不一致时，games/_tools/build.py 会直接 exit 2，R19「构建产物不陈旧」与该游戏后续截图回归全部失效。美术成果等于落不了地。",
+      "how": "读 game.json 的 engine_version/godot → vendor/engine_version.resolve；再跑 vendor/godot.sh --version 取真实版本；纯比较，不猜。",
+      "verdict": "不一致 = WARN(10)，不是 HARD；拿不到版本 = 报错误原因，不抛异常",
+      "lock_retries": 3,
+      "lock_backoff_sec": 5
+    }
   }
 }

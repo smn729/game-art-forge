@@ -16,7 +16,20 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VENDOR = os.path.join(os.path.dirname(HERE), "vendor")
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+if VENDOR not in sys.path:
+    sys.path.insert(0, VENDOR)
+
+GODOT_SH = os.path.join(VENDOR, "godot.sh")
+VERSION_LOCK_RETRIES = 3
+VERSION_LOCK_BACKOFF_SEC = 5
 
 PROJECT_FILE = "project.godot"
 THEME_RES = "res://ui/theme.tres"
@@ -129,6 +142,68 @@ def check_wired(game_dir: str, theme_res: str = THEME_RES) -> dict:
     }
 
 
+def binary_version(retries: int = VERSION_LOCK_RETRIES) -> dict:
+    """问一次 Godot 二进制它的真实版本。锁被占用时退避重试，不硬等 180 秒。"""
+    env = dict(os.environ)
+    env["GODOT_TIMEOUT"] = env.get("GODOT_TIMEOUT", "30")
+    last = ""
+    for attempt in range(retries):
+        try:
+            proc = subprocess.run(
+                [GODOT_SH, "--version"], capture_output=True, text=True,
+                timeout=45, env=env, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {"ok": False, "version": "", "error": str(error)}
+        text = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 75 or "单实例锁" in text:
+            last = text.strip()
+            if attempt + 1 < retries:
+                time.sleep(VERSION_LOCK_BACKOFF_SEC)
+                continue
+            return {"ok": False, "version": "", "error": last}
+        first = text.strip().splitlines()[0].strip() if text.strip() else ""
+        parts = first.split(".")
+        if len(parts) >= 3 and all(part.isdigit() for part in parts[:3]):
+            return {"ok": True, "version": ".".join(parts[:3]), "error": ""}
+        return {"ok": False, "version": "", "error": first}
+    return {"ok": False, "version": "", "error": last}
+
+
+def compare_versions(pinned: str, actual: str) -> dict:
+    """纯比较：游戏 pin 的版本 vs 二进制真实版本。"""
+    same = bool(pinned) and pinned == actual
+    return {
+        "ok": same,
+        "pinned": pinned,
+        "actual": actual,
+        "error": "" if same else
+                 "游戏 pin %s，机器实际 %s —— build.py 会拒绝构建" % (pinned, actual),
+    }
+
+
+def check_engine(game_dir: str, probe: dict | None = None) -> dict:
+    """游戏 pin 的引擎版本 vs 机器上真实能跑的版本。
+
+    这不是美术问题，但它决定美术成果**能不能落地**：`games/_tools/build.py`
+    会拿 game.json 的 pin 去断言二进制版本，不一致直接 exit 2，后面 R19
+    「构建产物不陈旧」与截图回归全链失效。所以宁可在这里吵一声。
+    """
+    try:
+        import engine_version as ev
+        pinned = ev.resolve(game_dir).version
+        pin_source = ev.resolve(game_dir).source
+    except Exception as error:  # noqa: BLE001 — 版本解析失败不该让接线阶段崩掉
+        return {"ok": False, "pinned": "", "actual": "", "error": str(error)}
+    got = probe if probe is not None else binary_version()
+    if not got.get("ok"):
+        row = {"ok": False, "pinned": pinned, "actual": "",
+               "error": "拿不到二进制版本（%s）" % (got.get("error") or "未知")}
+    else:
+        row = compare_versions(pinned, got.get("version", ""))
+    row["pin_source"] = pin_source
+    return row
+
+
 def main(argv: list[str]) -> int:
     import argparse
     parser = argparse.ArgumentParser(description="把主题接进 project.godot")
@@ -149,10 +224,20 @@ def main(argv: list[str]) -> int:
              ("需写入（dry-run）" if rep["changed"] else "无变化")))
     print("art_wire: 接线状态 wired=%s theme_exists=%s"
           % (state["wired"], state["theme_exists"]))
+    engine = check_engine(game_dir)
+    if engine["ok"]:
+        print("art_wire: 引擎对齐 OK（pin %s = 实际 %s）"
+              % (engine["pinned"], engine["actual"]))
+    else:
+        print("art_wire: 引擎不一致 —— %s" % engine["error"], file=sys.stderr)
     if not state["theme_exists"]:
         print("art_wire: 目标主题文件不存在，先跑 art_forge_cli theme", file=sys.stderr)
         return 2
-    return 0 if state["wired"] or not args.write else 30
+    if args.write and not state["wired"]:
+        return 30
+    # 引擎不一致不是 WARN 能盖过去的小事：它意味着成果落不了地（build 直接 exit 2），
+    # 所以不许报 PASS 蒙混；但也不该判 HARD —— 美术本身是好的，问题在宿主工程。
+    return 0 if engine["ok"] else 10
 
 
 if __name__ == "__main__":
