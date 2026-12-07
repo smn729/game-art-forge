@@ -117,6 +117,19 @@ def read_stage(game_dir: str) -> str:
     return str(stage) if isinstance(stage, str) else ""
 
 
+def _merge_visual(previous, current):
+    """快路径（没跑 visual）时保留上一次的实测结论。
+
+    只有当前真的测了（status 不是 skip）才覆盖；skip 一律沿用旧的，
+    因为「这一轮没测」不等于「画面回到了未验状态」。
+    """
+    if current and current.get("status") not in (None, "skip"):
+        return current
+    if previous and previous.get("status") not in (None, "skip"):
+        return previous
+    return current
+
+
 def baseline_state(game_dir: str) -> str:
     """截图基线状态：`ok` / `never` / `no_ready`。
 
@@ -391,7 +404,7 @@ def wire_check(game_dir: str) -> dict:
 
 
 def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_probe=None,
-            twin_of: str = None) -> dict:
+            twin_of: str = None, prior_visual=None) -> dict:
     """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。
 
     theme_probe / wire_probe 可注入：单测里不想为了「主题最新」去真生成一份主题，
@@ -440,7 +453,15 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     if reason:
         gaps.append(reason)
 
-    visual = visual_probe(game_dir) if with_visual else {"status": "skip", "detail": "未检查"}
+    if with_visual:
+        visual = visual_probe(game_dir)
+    elif prior_visual and prior_visual.get("status") not in (None, "skip"):
+        # 快路径：沿用上一次的实测结论。「这一轮没测」不等于「没验过」，
+        # 否则 `--rounds N` 跑一轮就把 skeleton 的 done 打回 unverified。
+        visual = dict(prior_visual)
+        visual["carried_over"] = True
+    else:
+        visual = {"status": "skip", "detail": "未检查"}
     if with_visual and visual["status"] == "fail":
         gaps.append("截图回归失败：%s" % visual["detail"])
     elif with_visual and visual["status"] == "gap":
@@ -676,7 +697,8 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
 
     twins = twins or {}
     twin = twins.get(target["id"])
-    before = measure(target["dir"], with_visual, twin_of=twin)
+    before = measure(target["dir"], with_visual, twin_of=twin,
+                     prior_visual=(state["games"].get(target["id"]) or {}).get("visual"))
     print("art_review: 本轮目标 %s（缺口 %d 条）" % (target["id"], len(before["gaps"])))
     for gap in before["gaps"]:
         print("  - " + gap)
@@ -687,7 +709,8 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
 
     result = run_one(target["dir"])
     status = classify(result["rc"])
-    after = measure(target["dir"], with_visual, twin_of=twin)
+    after = measure(target["dir"], with_visual, twin_of=twin,
+                    prior_visual=(state["games"].get(target["id"]) or {}).get("visual"))
 
     record = {
         "status": status,
@@ -697,7 +720,11 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
         "gaps_before": before["gaps"],
         "gaps_after": after["gaps"],
         "counts": after["counts"],
-        "visual": after.get("visual"),
+        # 没跑 --with-visual 时不能把上一次的实测结论盖成 skip：
+        # 否则 `--rounds N`（快路径）跑一轮就把 done 打成 unverified，
+        # 而磁盘上的画面其实没变（2026-12-08 实测：i-am-rich-and-good 掉档）。
+        "visual": _merge_visual((state["games"].get(target["id"]) or {}).get("visual"),
+                                after.get("visual")),
         # 基线状态单独记：`never`（e2e 能跑但从没建过基线）与 `no_ready`（抓不到起始帧）
         # 是两种不同的「没验成」，混在一起会让人以为只是偶发没测到。
         "baseline": baseline_state(target["dir"]),
@@ -738,14 +765,13 @@ def render_status(games_dir: str, state: dict) -> None:
     rows = []
     summary = {}
     for item in games:
-        # 状态表默认不跑 visual（慢）。但如果账本里已经记了实测 PASS，
-        # 就别用「没测」把它判回未验 —— 那会让跑过 --with-visual 的结果白费
-        # （实测：i-am-rich 实测 PASS 后，--status 仍显示 unverified）。
-        twin = twins.get(item["id"])
-        fact = measure(item["dir"], with_visual=True, twin_of=twin) if (
-            (state["games"].get(item["id"]) or {}).get("visual", {}).get("status") == "pass"
-        ) else measure(item["dir"], twin_of=twin)
+        # 状态表**不重跑** just visual（每个游戏 30~60s，12 个就是十分钟）。
+        # 账本里记过的实测结论直接沿用 —— 「这一轮没测」不等于「没验过」。
+        # 旧写法对记了 pass 的游戏再跑一遍，等于把 --status 变成慢命令（2026-12-08）。
         record = state["games"].get(item["id"]) or {}
+        twin = twins.get(item["id"])
+        fact = measure(item["dir"], twin_of=twin,
+                       prior_visual=record.get("visual"))
         status = record.get("status") or ("done" if fact["done"] else "todo")
         # 磁盘事实优先于记录：记录说 done 但磁盘缺件 → 按事实重判
         if status == "done" and not fact["done"]:

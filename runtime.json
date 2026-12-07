@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.24.0",
+  "version": "1.24.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -241,6 +241,12 @@
       "fix": "排序键改为 (本批已跑次数, 优先级, last_run, id) —— 没跑过的永远先跑，都跑过一轮后才按优先级 + last_run 决定",
       "state_hygiene": "rounds_this_batch 与 _last_target 是本批临时数据，落盘前清掉，账本只记游戏真实进展",
       "regression": "T50 首版没抓到（三个游戏同优先级），补了「优先级不同时没跑过的仍优先」两条"
+    },
+    "visual_carryover": {
+      "bug": "快路径（不带 --with-visual）把记录里的 visual=pass 覆盖成 skip，--status 的 skeleton 分支随即判 unverified —— 跑了 12 轮 --force 后 i-am-rich-and-good 从 done 掉档",
+      "fix": "measure(prior_visual=...)：当前没测时沿用上一次的实测结论（pass/fail 都沿用），带 carried_over 标记",
+      "status_cmd": "--status 不再重跑 just visual（12 个游戏要十分钟），直接沿用账本结论；实测 2.1s",
+      "why_not": "「这一轮没测」不等于「没验过」；把没测当未验会让所有跑过 --with-visual 的结果白费"
     }
   },
   "derive": {

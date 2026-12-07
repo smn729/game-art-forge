@@ -1672,6 +1672,48 @@ def t50_batch_rotation(tmp):
     check("全跑过一轮后优先级生效", got2["id"] == "aaa", got2["id"])
 
 
+def t51_visual_carryover(tmp):
+    """快路径（没跑 --with-visual）不能把上一次的实测结论盖成 skip。"""
+    print("T51 视觉结论跨轮沿用")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t51")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "ui"))
+    os.makedirs(os.path.join(root, "assets", "fonts"))
+    open(os.path.join(root, "assets", "fonts", "NotoSansSC-Regular.otf"), "wb").close()
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t51","stage":"skeleton"}')
+    for rel, text in (
+        ("design/art-brief.json",
+         '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}'),
+        ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+        ("ui/theme.tres", '[gd_resource type="Theme"]\n'),
+    ):
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    with open(os.path.join(root, "project.godot"), "w", encoding="utf-8") as fh:
+        fh.write('[gui]\ntheme/custom="res://ui/theme.tres"\n')
+    os.makedirs(os.path.join(root, ".e2e"))
+    open(os.path.join(root, ".e2e", "baseline.json"), "w").close()
+    open(os.path.join(root, ".e2e", "ready.png"), "wb").close()
+
+    probes = dict(theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
+
+    # 没有旧结论 + 快路径 → 未验
+    got = rv.measure(root, **probes)
+    check("快路径无旧结论时记未验", got["unverified"] is True, str(got["gaps"]))
+
+    # 有旧结论 pass + 快路径 → 沿用，不判未验
+    got2 = rv.measure(root, prior_visual={"status": "pass", "detail": "visual.py: PASS"}, **probes)
+    check("快路径沿用旧的 pass", got2["visual"]["status"] == "pass", str(got2["visual"]))
+    check("沿用后不判未验", got2["unverified"] is False, str(got2["gaps"]))
+    check("沿用结论带标记", got2["visual"].get("carried_over") is True, str(got2["visual"]))
+
+    # 旧的 fail 也要沿用（不能因为没测就忘了它失败过）
+    got3 = rv.measure(root, prior_visual={"status": "fail", "detail": "visual.py: FAIL"}, **probes)
+    check("旧的 fail 也沿用", got3["visual"]["status"] == "fail", str(got3["visual"]))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1680,7 +1722,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover):
             fn(tmp)
             print()
     if FAILS:
@@ -1688,7 +1730,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（50 组全部通过）")
+    print("RESULT: PASS（51 组全部通过）")
     return 0
 
 

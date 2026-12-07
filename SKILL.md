@@ -558,6 +558,18 @@ func _update_web_probe(delta: float) -> void:
 
 `rounds_this_batch` 与 `_last_target` 是**本批临时数据**，落盘前清掉；账本只记游戏真实进展。
 
+### 5.0.0.1 「这一轮没测」不等于「没验过」
+
+`--rounds N` 的快路径不跑 `just visual`（每个游戏 30~60s）。旧行为是直接把这一轮的
+`visual` 写成 `skip` 落进账本，于是下一轮 `--status` 看到 `skip` 就把 skeleton 游戏判成
+`unverified`——**跑了 12 轮 `--force` 之后 i-am-rich-and-good 从 `done` 掉档**（2026-12-08 实测）。
+
+现在 `measure(prior_visual=...)`：当前没测时沿用上一次的实测结论（pass / fail 都沿用），
+带 `carried_over: true` 标记；只有真的测了才覆盖。
+
+顺带把 `--status` 也改成**不重跑** visual（12 个游戏要十分钟），直接沿用账本结论——
+实测从「十分钟」降到 **2.1 秒**。
+
 ### 5.0.1 基线必须是自己游戏的画面
 
 视觉基线是「这个游戏自己的画面」。一旦串成别的游戏的截图，`just visual` 就是在拿两个游戏的画面互比，
