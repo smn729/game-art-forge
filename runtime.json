@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -231,7 +231,10 @@
         "type",
         "display_size",
         "frame_size",
-        "animation"
+        "animation",
+        "shape",
+        "note",
+        "desc"
       ]
     }
   },
@@ -240,7 +243,12 @@
       "display_size",
       "frame_size",
       "按参考分辨率推算"
-    ]
+    ],
+    "spec_desc": {
+      "why": "spec 里常写着人话（shape/note/desc），但推导层只认 desc 字段，13 件资产全被判空 desc，下游只能拿 id 硬拼出 grape 这种不构成美术描述的词",
+      "priority": "--desc-file > 推导层 derived > spec 的 desc/shape/note/prompt > id 拼词（标 auto_desc）",
+      "diagnostic": "diagnostics.spec_desc 记下哪些是取自 spec"
+    }
   },
   "ui_texture": {
     "why": "textured 后端要真贴图，而 ui_spec/ui_theme_build/ui_gate 三处链路早已支持 StyleBoxTexture，缺的只是 PNG 生成器",

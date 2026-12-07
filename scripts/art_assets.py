@@ -85,6 +85,20 @@ def find_forge_cli():
     return None
 
 
+def _spec_desc(entry: dict) -> str:
+    """spec 里其实常写着人话（`shape` / `note` / `kind`），别丢掉。
+
+    实测：merge-watermelon 的 spec 每条都有 `"shape": "grape 扁平矢量水果"`，
+    但推导层只认 `desc` 字段，于是 13 件全被判成「空 desc」，下游只能拿
+    id 硬拼出 `grape` 这种不构成美术描述的词（2026-12-08）。
+    """
+    for field in ("desc", "shape", "note", "prompt"):
+        text = str((entry or {}).get(field) or "").strip()
+        if text:
+            return text
+    return ""
+
+
 def _humanize(asset_id: str) -> str:
     """把 id 变成人可读的英文短语（tower-gun-sheet → tower gun）。
 
@@ -163,7 +177,8 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
 
     spec_entries = (brief.get("assets") or {}).get("spec_entries") or {}
     assets = []
-    diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": [], "derived": []}
+    diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": [], "derived": [],
+                   "spec_desc": []}
     for kind_key, ids in sorted(declared_by_kind.items()):
         kind = KIND_MAP.get(str(kind_key).lower())
         for asset_id in ids:
@@ -179,8 +194,12 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
                      "display_size": _display_size(kind, spec_entry, ref_w, ref_h)}
             if asset_id in derived_desc or base in derived_desc:
                 diagnostics["derived"].append(asset_id)
+            spec_text = _spec_desc(spec_entry)
             human = (desc_map.get(asset_id) or desc_map.get(base)
-                     or derived_desc.get(asset_id) or derived_desc.get(base) or "")
+                     or derived_desc.get(asset_id) or derived_desc.get(base)
+                     or spec_text)
+            if human and human == spec_text and asset_id not in diagnostics["spec_desc"]:
+                diagnostics["spec_desc"].append(asset_id)
             if human:
                 entry["desc"] = human
             else:
@@ -236,6 +255,9 @@ def render_summary(forge_brief: dict, diagnostics: dict) -> str:
     if by_kind:
         lines.append("  按 kind      " + "  ".join(
             "%s=%d" % (k, v) for k, v in sorted(by_kind.items())))
+    if diagnostics["spec_desc"]:
+        print("  desc 取自 spec 自带描述：%d 件（%s）"
+              % (len(diagnostics["spec_desc"]), ", ".join(diagnostics["spec_desc"][:6])))
     if diagnostics["auto_desc"]:
         lines.append("  自动描述 %d 条（需人工补 desc）: %s" % (
             len(diagnostics["auto_desc"]), ", ".join(diagnostics["auto_desc"][:8])))

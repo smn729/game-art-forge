@@ -789,7 +789,10 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
     spec_meta = {}
     for key, entry in sorted(spec_assets.items()):
         row = {}
-        for field in ("type", "display_size", "frame_size", "animation"):
+        # `shape` / `note` 是 spec 里作者写的人话描述，下游出图要用它当 prompt；
+        # 只带尺寸字段会让 13 件资产全被判成「空 desc」（2026-12-08 实测 merge-watermelon）。
+        for field in ("type", "display_size", "frame_size", "animation",
+                      "shape", "note", "desc"):
             if isinstance(entry, dict) and field in entry:
                 row[field] = entry[field]
         if row:

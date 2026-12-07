@@ -1202,6 +1202,45 @@ def t38_baseline_twins(tmp):
                        wire_probe=lambda d: {"wired": True})
     check("没有雷同时不误伤", not any("雷同" in g for g in clean["gaps"]), str(clean["gaps"]))
 
+def t39_spec_desc(tmp):
+    """spec 里写着的人话（shape/note/desc）要当出图描述用，别退化成 id 拼词。"""
+    print("T39 spec 自带描述")
+    import art_assets as aa
+    import art_derive as ad
+
+    root = os.path.join(tmp, "t39")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "assets"))
+    spec = {"schema_version": 1, "style": {"name": "扁平矢量"},
+            "assets": {
+                "grape": {"type": "sprite", "display_size": [144, 144],
+                          "shape": "grape 扁平矢量水果"},
+                "note-one": {"type": "sprite", "display_size": [96, 96],
+                             "note": "成对造型，两颗并排"},
+                "plain": {"type": "sprite", "display_size": [64, 64]},
+            }}
+    with open(os.path.join(root, "assets", "asset-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(spec, ensure_ascii=False))
+
+    brief = ad.derive(root)
+    entries = (brief.get("assets") or {}).get("spec_entries") or {}
+    check("shape 透传到 spec_entries", entries.get("grape", {}).get("shape") == "grape 扁平矢量水果",
+          str(entries.get("grape")))
+    check("note 透传到 spec_entries", entries.get("note-one", {}).get("note") == "成对造型，两颗并排",
+          str(entries.get("note-one")))
+
+    forge, diag = aa.build_forge_brief(brief, root)
+    by_id = {a["id"]: a for a in forge["assets"]}
+    check("shape 当成出图描述", by_id.get("grape", {}).get("desc") == "grape 扁平矢量水果",
+          str(by_id.get("grape")))
+    check("note 当成出图描述", by_id.get("note-one", {}).get("desc") == "成对造型，两颗并排",
+          str(by_id.get("note-one")))
+    check("没有描述才退回 id 拼词",
+          by_id.get("plain", {}).get("desc") == "plain" and by_id["plain"].get("auto_desc") is True,
+          str(by_id.get("plain")))
+    check("诊断记下 desc 来源", set(diag["spec_desc"]) == {"grape", "note-one"},
+          str(diag["spec_desc"]))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1210,7 +1249,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc):
             fn(tmp)
             print()
     if FAILS:
@@ -1218,7 +1257,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（38 组全部通过）")
+    print("RESULT: PASS（39 组全部通过）")
     return 0
 
 

@@ -220,6 +220,19 @@ wide establishing shot`）一次就对了。
 已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
 所以这是「兜底」，不会覆盖任何人的美术决定。
 
+### 2.9.1 spec 里写着的人话别丢
+
+`asset-spec.json` 的每条资产除了尺寸，常带着作者写的描述字段：`shape` / `note` / `desc`。
+推导层要原样带出去当出图描述，优先级：
+
+```
+--desc-file（人现场写的） > 推导层 derived（背景等自动拼的） > spec 的 desc/shape/note > id 拼词（标 auto_desc）
+```
+
+**2026-12-08 实测**：merge-watermelon 的 spec 每条都有 `"shape": "grape 扁平矢量水果"`，
+但推导层只透传 `type/display_size/frame_size/animation`，13 件资产全被判成「空 desc」，
+下游只能拿 id 拼出 `grape` 这种不构成美术描述的词。补上 `shape/note/desc` 后 0 件空 desc。
+
 ### 2.10 已有素材要认领，别当成空仓
 
 `asset-spec.json` 缺失或不完整时，推导层不会假装这个游戏没有美术。它按**证据**认领：
