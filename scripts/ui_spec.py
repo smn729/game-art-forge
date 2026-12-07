@@ -377,9 +377,11 @@ def validate_spec(spec: dict, palette: dict) -> tuple[list, list]:
             if comp.get(key) is not None and not _is_num(comp[key]):
                 _error(errors, f"{path}.{key}", "必须是数字")
         nine = comp.get("nine_slice")
-        if nine is not None:
+        if nine is not None and nine is not True:
+            # True = 自动（按圆角+描边算切边），见 _nine_slice()；对象 = 显式覆盖
             if not isinstance(nine, dict):
-                _error(errors, f"{path}.nine_slice", "必须是对象 {left, top, right, bottom}")
+                _error(errors, f"{path}.nine_slice",
+                       "必须是 true（自动）或对象 {left, top, right, bottom}")
             else:
                 for side in ("left", "top", "right", "bottom"):
                     value = nine.get(side)
@@ -459,6 +461,37 @@ def _stylebox(bg: str, border: str, radius: float, border_width: float,
         "content_margin": [int(round(padding[0])), int(round(padding[1]))],
         "expand_margin": [int(round(v)) for v in expand],
     }
+
+
+def _state_artifacts(comp: dict, styleboxes: dict) -> dict | None:
+    """按真实状态展开贴图路径：`x-normal.png` → `x-hover.png` / `x-focus.png` …
+
+    状态的唯一真源是 KINDS[主题类].states 与这里的 styleboxes —— 别在别处再列一遍。
+    """
+    anchor = comp.get("artifact")
+    if not anchor:
+        return None
+    if anchor.endswith("-normal.png"):
+        stem = anchor[: -len("-normal.png")]
+    else:
+        stem = anchor[:-4] if anchor.endswith(".png") else anchor
+    return {state: "%s-%s.png" % (stem, state) for state in styleboxes}
+
+
+def _nine_slice(requested, radius: float, border: float) -> dict | None:
+    """九宫格切边宽度 = 圆角 + 描边 + 1，四边相同。
+
+    调用方（art_spec）只标「这件要贴图」，切边必须由这里算：只有这里同时知道
+    圆角半径与描边宽度。切边太小会把圆角一起拉伸（Godot StyleBoxTexture 的
+    texture_margin_* 是硬切，不认圆角）。
+    """
+    if not requested:
+        return None
+    if isinstance(requested, dict):
+        return {key: int(round(float(requested.get(key, 0)))) for key in
+                ("left", "top", "right", "bottom")}
+    side = int(round(radius + border)) + 1
+    return {"left": side, "top": side, "right": side, "bottom": side}
 
 
 def build_component(comp: dict, palette: dict) -> dict:
@@ -578,9 +611,10 @@ def build_component(comp: dict, palette: dict) -> dict:
         "colors": colors,
         "font_source": font_source,
         "styleboxes": styleboxes,
-        "nine_slice": comp.get("nine_slice"),
+        "state_artifacts": (_state_artifacts(comp, styleboxes)
+                            if comp.get("backend", "procedural") != "procedural" else None),
+        "nine_slice": _nine_slice(comp.get("nine_slice"), radius, border),
         "artifact": comp.get("artifact"),
-        "state_artifacts": comp.get("state_artifacts"),
     }
 
 

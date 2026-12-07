@@ -149,10 +149,15 @@ func _initialize() -> void:
 			problems.append("U9 %s 命中区高 %.1f < min_target_px %d" % [cid, minimum.y, min_target])
 
 		# 主题颜色是否与计划一致（类型变体真的生效）
-		var stylebox_state := "normal"
-		if kind == "panel":
-			stylebox_state = "panel"
 		var planned: Dictionary = comp.get("styleboxes", {})
+		# 每个 kind 的样式盒键名不同：button 是 normal，panel 是 panel，
+		# progress 是 background/fill，separator 是 separator。挑一个真实存在的键，
+		# 否则会拿 "normal" 去查 progress 而永远查不到（实测 U11 假失败）。
+		var stylebox_state := "normal"
+		for candidate in ["normal", "panel", "background", "fill", "separator"]:
+			if planned.has(candidate):
+				stylebox_state = candidate
+				break
 		if planned.has(stylebox_state):
 			var planned_bg := str((planned[stylebox_state] as Dictionary).get("bg_color", ""))
 			var box := node.get_theme_stylebox(stylebox_state)
@@ -163,6 +168,14 @@ func _initialize() -> void:
 				if actual != "" and planned_bg != "" and actual != planned_bg.to_upper():
 					problems.append("U6 %s 主题色 %s != 计划 %s" % [cid, actual, planned_bg])
 				measurements[key]["bg"] = actual
+				# 贴图后端：静态读 .tres 只能看到「写了 StyleBoxTexture」，
+				# 拿不到「实例化后到底挂没挂到控件上、纹理是否真加载」——只能运行时验。
+				measurements[key]["box"] = box.get_class()
+				if box is StyleBoxTexture:
+					var tex := (box as StyleBoxTexture).texture
+					measurements[key]["texture"] = tex != null
+					if tex != null:
+						measurements[key]["tex_size"] = [tex.get_width(), tex.get_height()]
 
 		if kind in ["button", "label"]:
 			var font_color := node.get_theme_color("font_color")

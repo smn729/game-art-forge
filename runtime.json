@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -212,5 +212,23 @@
       "frame_size",
       "按参考分辨率推算"
     ]
+  },
+  "ui_texture": {
+    "why": "textured 后端要真贴图，而 ui_spec/ui_theme_build/ui_gate 三处链路早已支持 StyleBoxTexture，缺的只是 PNG 生成器",
+    "how": "按 plan 的 styleboxes 逐状态确定性渲染：切边 c=圆角+描边+1，画布=2c+8，4x 超采样后缩放抗锯齿",
+    "deterministic": "同计划同字节；已存在且 sha256 相同的贴图跳过（幂等，mtime 不动）",
+    "kinds": [
+      "panel",
+      "button",
+      "checkbox",
+      "line_edit",
+      "progress"
+    ],
+    "not_textured": [
+      "label",
+      "separator"
+    ],
+    "switch": "art_forge_cli.py spec --textured / all --textured（默认全 procedural）",
+    "gate": "ui_gate U4 切边 < 短边一半；ui_audit U11 运行时必须是 StyleBoxTexture 且纹理已加载"
   }
 }

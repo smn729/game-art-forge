@@ -85,6 +85,21 @@ def _size_for(kind: str, ref_w: int, ref_h: int, min_target: int) -> list:
     return [max(1, width), max(1, height)]
 
 
+# 哪些组件值得做成贴图：有填充/描边/圆角的容器。label 与 separator 做贴图没有意义
+# （label 的「贴图」就是字，separator 是一条线），继续走 procedural。
+TEXTURED_KINDS = ("panel", "button", "checkbox", "line_edit", "progress")
+
+
+def _texture_path(component_id: str) -> str:
+    """贴图路径按约定生成：assets/ui/ui/<组件>-normal.png。
+
+    只给 normal 这一个「锚点路径」——每个组件到底有哪几个状态（hover / pressed /
+    focus / panel …）只有 ui_spec 的 KINDS 知道，由它按实际 styleboxes 展开。
+    在这里瞎列状态会被校验器直接判 HARD（实测：progress 没有 pressed/read_only）。
+    """
+    return "res://assets/ui/ui/%s-normal.png" % component_id.replace(".", "_")
+
+
 def _existing_sizes(game_dir: str) -> dict:
     """读既有 ui-spec 的组件尺寸，用于「只增不减」。
 
@@ -108,7 +123,7 @@ def _existing_sizes(game_dir: str) -> dict:
     return out
 
 
-def build_spec(brief: dict, game_dir: str) -> dict:
+def build_spec(brief: dict, game_dir: str, textured: bool = False) -> dict:
     ui = brief.get("ui") or {}
     rendering = brief.get("rendering") or {}
     tokens = dict(ui.get("tokens") or {})
@@ -132,6 +147,10 @@ def build_spec(brief: dict, game_dir: str) -> dict:
             size = [max(size[0], prior[0]), max(size[1], prior[1])]
         if size:
             entry["size"] = size
+        if textured and kind in TEXTURED_KINDS:
+            entry["backend"] = "textured"
+            entry["artifact"] = _texture_path(comp["id"])
+            entry["nine_slice"] = True   # 具体切边由 ui_spec 按圆角+描边算
         for key in ("variant", "size_role"):
             if comp.get(key):
                 entry[key] = comp[key]
@@ -208,6 +227,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--textured", action="store_true",
+                        help="圆角容器走九宫格贴图（默认全 StyleBoxFlat）")
     args = parser.parse_args(argv)
 
     game_dir = os.path.abspath(args.game_dir)
@@ -216,7 +237,7 @@ def main(argv: list[str]) -> int:
         return EXIT_INPUT
 
     brief = art_derive.derive(game_dir)
-    spec = build_spec(brief, game_dir)
+    spec = build_spec(brief, game_dir, textured=args.textured)
 
     if args.write:
         path, changed = write_spec(game_dir, spec)

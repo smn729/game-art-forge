@@ -91,6 +91,24 @@ def run(game_dir: str, *, use_plan: str | None = None) -> dict:
         return {"verdict": "ENV_GAP", "reason": error}
     problems = list(payload.get("problems") or [])
     warnings = list(payload.get("warnings") or [])
+    measurements = payload.get("measurements") or {}
+    # U11：计划要贴图后端，运行时就必须真的拿到 StyleBoxTexture 且纹理已加载。
+    # 少了这一条，"textured" 会静默退化成 StyleBoxFlat —— 静态闸门看不出来。
+    try:
+        with open(plan_path, encoding="utf-8") as fh:
+            plan = json.load(fh)
+    except (OSError, ValueError):
+        plan = {}
+    for comp in plan.get("components") or []:
+        if comp.get("backend") in (None, "procedural"):
+            continue
+        got = measurements.get(comp.get("id")) or {}
+        if got.get("box") != "StyleBoxTexture":
+            problems.append(
+                "U11 %s 贴图后端没生效（拿到 %s，应是 StyleBoxTexture）"
+                % (comp.get("id"), got.get("box") or "无 StyleBox"))
+        elif not got.get("texture"):
+            problems.append("U11 %s StyleBoxTexture 没有纹理（路径没导入或写错）" % comp.get("id"))
     verdict = "HARD_FAIL" if problems else ("PASS_WITH_WARN" if warnings else "PASS")
     return {"verdict": verdict, "problems": problems, "warnings": warnings,
             "measurements": payload.get("measurements") or {}}

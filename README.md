@@ -41,7 +41,8 @@ game-asset-forge 工厂：真的去 ComfyUI 烧图、过素材闸门、出审图
 | `spec` | art-brief | `design/ui-spec.json` → `assets/ui/ui-plan.json` | 否 |
 | `theme` | ui-plan | `ui/theme.tres` + `ui/theme.manifest.json` | 否 |
 | `screen` | ui-plan + brief | `design/ui-screens.json` + `scenes/ui/*.tscn` | 生成否 / 闸门**是** |
-| `wire` | theme | `project.godot` 的 `[gui] theme/custom` | 否 |
+| `wire` | texture | 九宫格贴图（--textured 时） |
+| theme | `project.godot` 的 `[gui] theme/custom` | 否 |
 | `fit` | Godot 实测最小尺寸 | 回填 `design/ui-spec.json` | **是** |
 | `selfcheck` | art-brief | 令牌对比度 / 可点面积报告 | 否 |
 | `gate` | theme + 贴图 | ui_gate + ui_audit 结论 | 部分是 |

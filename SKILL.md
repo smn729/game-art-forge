@@ -245,6 +245,27 @@ wide establishing shot`）一次就对了。
 成品主体只占 14%~23%，`assets.py review` 连报 6 条「主体太小」。
 现在优先级：`display_size` > `frame_size` > 参考分辨率推算。
 
+### 2.12 贴图后端（ui_texture.py，可选）
+
+默认全 `StyleBoxFlat`（零拉伸风险）。需要贴图质感时加 `--textured`：
+
+```bash
+python3 scripts/art_forge_cli.py all --game-dir <游戏> --write --textured
+```
+
+链路：`art_spec --textured` 给圆角容器打 `backend=textured` 与 `artifact=res://assets/ui/ui/<id>-normal.png`
+→ `ui_spec` 按该 kind 的真实状态展开 `state_artifacts`、按 `圆角+描边+1` 算 `nine_slice`
+→ `ui_texture` 逐状态确定性渲染九宫格 PNG → `ui_theme_build` 写 `StyleBoxTexture`
+→ `ui_gate` 验切边/四角 alpha → `ui_audit` **U11** 验运行时真是 `StyleBoxTexture` 且纹理已加载。
+
+三条实测教训：
+1. `state_artifacts` 的状态必须按 kind 过滤——给 progress 塞 `pressed`/`read_only` 会被校验器判 HARD（32 条）。
+2. `nine_slice` 只能由 `ui_spec` 算，因为只有它同时知道圆角与描边；`art_spec` 只写 `true`（自动）。
+3. 静态闸门看不出「贴图退化成 Flat」，故加 U11 运行时校验；负对照：计划 textured + 主题 procedural → 7 条 U11。
+
+不做：label / separator 的贴图（label 的贴图就是字，separator 是一条线）。AI 生成的 UI 贴图源
+（`texture_source: forge`）尚未接，需 game-asset-forge 先扩 `ui_component` kind。
+
 ## 3. 统御 game-asset-forge 的契约
 
 `assets` 阶段用**子进程**调 `~/.agents/skills/game-asset-forge/scripts/forge_cli.py`，

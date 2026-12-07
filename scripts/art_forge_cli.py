@@ -130,10 +130,12 @@ def stage_derive(game_dir: str, write: bool) -> int:
     return rc
 
 
-def stage_spec(game_dir: str, write: bool) -> int:
+def stage_spec(game_dir: str, write: bool, textured: bool = False) -> int:
     args = ["--game-dir", game_dir]
     if write:
         args.append("--write")
+    if textured:
+        args.append("--textured")
     rc, out = _run("art_spec.py", args)
     _echo("spec(art_spec)", rc, out)
     if rc != EXIT_PASS:
@@ -142,6 +144,14 @@ def stage_spec(game_dir: str, write: bool) -> int:
     rc2, out2 = _run("ui_spec.py", ["--game-dir", game_dir])
     _echo("spec(ui_spec)", rc2, out2)
     return _worst(rc, rc2)
+
+
+def stage_texture(game_dir: str, write: bool) -> int:
+    """九宫格贴图（textured 后端才有活干；全 procedural 时直接 PASS）。"""
+    args = ["--game-dir", game_dir] + (["--write"] if write else [])
+    rc, out = _run("ui_texture.py", args)
+    _echo("texture", rc, out)
+    return rc
 
 
 def stage_theme(game_dir: str, check_only: bool) -> int:
@@ -334,12 +344,14 @@ def stage_survey(games_dir: str) -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="游戏美术总控（game-art-forge）")
-    parser.add_argument("stage", choices=("derive", "spec", "theme", "gate", "selfcheck",
+    parser.add_argument("stage", choices=("derive", "spec", "texture", "theme", "gate", "selfcheck",
                                           "fit", "screen", "wire", "assets", "land", "all", "survey"))
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--games-dir")
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
     parser.add_argument("--check", action="store_true", help="theme 只校验不生成")
+    parser.add_argument("--textured", action="store_true",
+                        help="圆角容器走九宫格贴图（默认全 StyleBoxFlat）")
     parser.add_argument("--with-gate", action="store_true",
                         help="screen 阶段同时跑结构闸门与 Godot 实载")
     parser.add_argument("--dispatch", action="store_true",
@@ -359,7 +371,9 @@ def main(argv: list[str]) -> int:
     if args.stage == "derive":
         return stage_derive(game_dir, args.write)
     if args.stage == "spec":
-        return stage_spec(game_dir, args.write)
+        return stage_spec(game_dir, args.write, textured=args.textured)
+    if args.stage == "texture":
+        return stage_texture(game_dir, args.write)
     if args.stage == "theme":
         return stage_theme(game_dir, args.check)
     if args.stage == "gate":
@@ -379,7 +393,8 @@ def main(argv: list[str]) -> int:
 
     # all
     codes = [stage_derive(game_dir, args.write)]
-    codes.append(stage_spec(game_dir, args.write))
+    codes.append(stage_spec(game_dir, args.write, textured=args.textured))
+    codes.append(stage_texture(game_dir, args.write))
     if any(c in (EXIT_INPUT, EXIT_ENV_GAP) for c in codes):
         print("\nart_forge: 前序阶段失败，停止（不跳过闸门）")
         return _worst(*codes)

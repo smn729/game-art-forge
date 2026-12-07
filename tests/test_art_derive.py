@@ -1012,6 +1012,56 @@ def t34_measure_hardens(tmp):
     check("没接线的游戏 measure 判未完成", got["done"] is False, joined)
     check("缺口点明是接线", any("接进 project.godot" in g for g in got["gaps"]), joined)
 
+def t35_textured_backend(tmp):
+    """贴图后端：九宫格几何算对、状态表按 kind 展开、渲染确定且四角透明。"""
+    print("T35 九宫格贴图后端")
+    import ui_texture as ut
+    import ui_spec as us
+
+    # 切边 = 圆角 + 描边 + 1；画布 = 2*切边 + 中间区
+    nine = us._nine_slice(True, 12, 2)
+    check("自动切边 = 圆角+描边+1", nine == {"left": 15, "top": 15, "right": 15, "bottom": 15}, str(nine))
+    explicit = us._nine_slice({"left": 4, "top": 5, "right": 6, "bottom": 7}, 12, 2)
+    check("显式切边原样保留", explicit == {"left": 4, "top": 5, "right": 6, "bottom": 7}, str(explicit))
+    check("procedural 不给切边", us._nine_slice(None, 12, 2) is None, "None")
+
+    artifacts = us._state_artifacts({"artifact": "res://assets/ui/ui/btn-normal.png"},
+                                    {"normal": {}, "hover": {}, "pressed": {}})
+    check("状态表从 normal 锚点展开", artifacts == {
+        "normal": "res://assets/ui/ui/btn-normal.png",
+        "hover": "res://assets/ui/ui/btn-hover.png",
+        "pressed": "res://assets/ui/ui/btn-pressed.png"}, str(artifacts))
+    check("没有 artifact 就不编状态", us._state_artifacts({}, {"normal": {}}) is None, "None")
+
+    box = {"bg_color": "#1E2630", "border_color": "#C8703C", "corner_radius": 12,
+           "border_width": 2, "draw_center": True}
+    check("画布边长 = 2*切边+8", ut.canvas_px(box) == 2 * 15 + 8, str(ut.canvas_px(box)))
+    first, cut = ut.render_stylebox(box)
+    second, _ = ut.render_stylebox(box)
+    check("同一份样式盒渲染字节一致",
+          ut.encode_png(first) == ut.encode_png(second), "%d bytes" % len(ut.encode_png(first)))
+    check("切边与 nine_slice 同源", cut == 15, str(cut))
+    alpha = first.split()[-1]
+    corners = [alpha.getpixel((0, 0)), alpha.getpixel((first.width - 1, 0)),
+               alpha.getpixel((0, first.height - 1)),
+               alpha.getpixel((first.width - 1, first.height - 1))]
+    check("四角全透明（圆角真的没画满）", corners == [0, 0, 0, 0], str(corners))
+    check("中心不透明（填充画到了）", alpha.getpixel((first.width // 2, first.height // 2)) == 255, "")
+
+    ring, _ = ut.render_stylebox({"bg_color": "#000000", "border_color": "#FFFFFF",
+                                  "corner_radius": 8, "border_width": 2, "draw_center": False})
+    check("focus 环中心透明", ring.split()[-1].getpixel((ring.width // 2, ring.height // 2)) == 0, "")
+
+    # 计划里只有 textured 的组件才排产
+    plan = {"components": [
+        {"id": "a", "backend": "textured", "artifact": "res://assets/ui/ui/a-normal.png",
+         "styleboxes": {"normal": box}},
+        {"id": "b", "backend": "procedural", "styleboxes": {"normal": box}},
+    ]}
+    jobs = ut.plan_textures(plan, tmp)
+    check("只给 textured 组件排产", [job["component"] for job in jobs] == ["a"], str(len(jobs)))
+    check("输出路径落在 assets/ui/ui", jobs[0]["rel"] == "assets/ui/ui/a-normal.png", jobs[0]["rel"])
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1020,7 +1070,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend):
             fn(tmp)
             print()
     if FAILS:
@@ -1028,7 +1078,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（34 组全部通过）")
+    print("RESULT: PASS（35 组全部通过）")
     return 0
 
 
