@@ -764,6 +764,36 @@ def derive_adopted_assets(spec_assets: dict, sprite_files: list, bg_files: list,
     return adopted
 
 
+def _blueprint_visuals(game_dir: str) -> dict:
+    """从 blueprint.json 的 entities 里取 `id → visual`。
+
+    设计阶段的 `visual` 字段是给人看的角色/物件描述，出图 prompt 直接用得上；
+    丢了它就只能拿 id 拼词（`u wanderer`），那不是美术描述。
+    """
+    blueprint = _read_json(game_dir, os.path.join("design", "blueprint.json")) or {}
+    entities = blueprint.get("entities") or {}
+    out = {}
+    if isinstance(entities, dict):
+        groups = entities.values()
+    elif isinstance(entities, list):
+        groups = [entities]
+    else:
+        groups = []
+    for group in groups:
+        if not isinstance(group, list):
+            continue
+        for row in group:
+            if not isinstance(row, dict):
+                continue
+            asset_id = str(row.get("id") or "")
+            visual = str(row.get("visual") or "").strip()
+            # 同一 id 会出现两次：设计表里是完整描述，数值表里是「（数值表引用）」这种
+            # 占位。保留更长的那个 —— 短的那条不是描述，是引用标记（2026-12-08 实测）。
+            if asset_id and visual and len(visual) > len(out.get(asset_id, "")):
+                out[asset_id] = visual
+    return out
+
+
 def derive_assets(game_dir: str, asset_spec) -> dict:
     spec_assets = _normalize_spec_assets(asset_spec)
     sprite_files = _list_images(game_dir, SPRITE_DIRS)
@@ -786,6 +816,12 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
     # 把 spec 里跟尺寸/动效有关的字段原样带出去：下游要按声明出图，
     # 不能自己拍脑袋定 59px（2026-12-07 实测：afterlight 的 spec 明写 display_size 384，
     # 下游没读，生成了 59x59，主体只占 14%~23%）。
+    # blueprint.json 的 entities[].visual 是设计阶段写的角色描述（比 id 拼词强得多）。
+    # afterlight-survival 的 spec 只有 display_size，没有 shape/note，
+    # 而 blueprint 里写着「末日废土青年男性幸存者，深色夹克与背包…」—— 不读它
+    # 下游只能拿 `u wanderer` 当 prompt（2026-12-08）。
+    blueprint_visual = _blueprint_visuals(game_dir)
+
     spec_meta = {}
     for key, entry in sorted(spec_assets.items()):
         row = {}
@@ -795,6 +831,9 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
                       "shape", "note", "desc"):
             if isinstance(entry, dict) and field in entry:
                 row[field] = entry[field]
+        visual = blueprint_visual.get(str(key))
+        if visual and "shape" not in row:
+            row["shape"] = visual
         if row:
             spec_meta[str(key)] = row
 

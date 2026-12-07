@@ -1315,6 +1315,48 @@ def t41_undersized_assets(tmp):
     check("精灵表按帧尺寸算", rv.declared_size_problems(root, sheet_brief) == [],
           str(rv.declared_size_problems(root, sheet_brief)))
 
+def t42_resize_and_blueprint(tmp):
+    """小图要排进重烧队列；blueprint 的 visual 要当 prompt，且长描述优先。"""
+    print("T42 重烧判定与 blueprint 描述")
+    import art_assets as aa
+    import art_derive as ad
+    from PIL import Image
+
+    root = os.path.join(tmp, "t42")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "assets", "sprites"))
+    Image.new("RGBA", (59, 59), (1, 2, 3, 255)).save(
+        os.path.join(root, "assets", "sprites", "small.png"))
+    Image.new("RGBA", (384, 384), (1, 2, 3, 255)).save(
+        os.path.join(root, "assets", "sprites", "good.png"))
+
+    with open(os.path.join(root, "assets", "asset-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"schema_version": 1, "style": {"name": "扁平"},
+                             "assets": {
+                                 "small": {"type": "sprite", "display_size": [384, 384]},
+                                 "good": {"type": "sprite", "display_size": [384, 384]},
+                             }}, ensure_ascii=False))
+    # 同一 id 两条：数值表里的短占位不该覆盖设计表里的完整描述
+    blueprint = {"entities": {
+        "units": [{"id": "small", "visual": "末日废土青年，深色夹克与背包，手持撬棍"}],
+        "enemies": [{"id": "small", "visual": "青年（数值表引用）"}],
+    }}
+    with open(os.path.join(root, "design", "blueprint.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(blueprint, ensure_ascii=False))
+
+    brief = ad.derive(root)
+    forge, diag = aa.build_forge_brief(brief, root)
+    ids = [a["id"] for a in forge["assets"]]
+    check("小图排进重烧队列", "small" in ids, str(ids))
+    check("够大的图跳过", "good" not in ids, str(ids))
+    check("诊断记下 undersized", diag["undersized"] == ["small"], str(diag["undersized"]))
+    by_id = {a["id"]: a for a in forge["assets"]}
+    check("blueprint 的长描述优先",
+          by_id["small"]["desc"] == "末日废土青年，深色夹克与背包，手持撬棍",
+          by_id["small"]["desc"])
+    check("重烧仍按声明的尺寸", by_id["small"]["display_size"] == [384, 384],
+          str(by_id["small"]["display_size"]))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1323,7 +1365,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint):
             fn(tmp)
             print()
     if FAILS:
@@ -1331,7 +1373,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（41 组全部通过）")
+    print("RESULT: PASS（42 组全部通过）")
     return 0
 
 

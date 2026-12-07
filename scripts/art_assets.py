@@ -141,6 +141,38 @@ def _display_size(kind: str, entry: dict, ref_w: int, ref_h: int) -> list:
     return [height, height]
 
 
+def _undersized_on_disk(game_dir: str, asset_id: str, want, frame=None) -> bool:
+    """磁盘上已有文件，但像素撑不起声明尺寸 → 该重烧，不能算「已就绪」。
+
+    为什么需要这条：`already_on_disk` 原来只判「文件在不在」，
+    于是 afterlight-survival 那批 59x59 的旧产物永远排在「已就绪」里，
+    而 spec 声明的是 384/512 —— 重烧队列永远是空的，缺口永远消不掉（2026-12-08）。
+    """
+    if not (isinstance(want, list) and len(want) == 2 and want[0] > 0):
+        return False
+    path = None
+    for sub in ("sprites", "backgrounds", "ui"):
+        candidate = os.path.join(game_dir, "assets", sub, asset_id + ".png")
+        if os.path.isfile(candidate):
+            path = candidate
+            break
+    if path is None:
+        return False
+    try:
+        from PIL import Image
+    except ImportError:
+        return False
+    try:
+        with Image.open(path) as image:
+            actual = [int(image.size[0]), int(image.size[1])]
+    except Exception:  # noqa: BLE001
+        return False
+    if isinstance(frame, list) and len(frame) == 2 and frame[0]:
+        actual = [int(frame[0]), int(frame[1])]
+    ratio = min(actual[0] / float(want[0]), actual[1] / float(want[1]))
+    return ratio * 1.5 < 1.0      # 需要放大超过 1.5x
+
+
 def _style_anchor(brief: dict) -> str:
     """画风一句话：游戏自己的风格名 + 描边事实。不编造没写的风格。"""
     style = brief.get("style") or {}
@@ -183,14 +215,20 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
     spec_entries = (brief.get("assets") or {}).get("spec_entries") or {}
     assets = []
     diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": [], "derived": [],
-                   "spec_desc": [], "not_image": []}
+                   "spec_desc": [], "not_image": [], "undersized": []}
     for kind_key, ids in sorted(declared_by_kind.items()):
         kind = KIND_MAP.get(str(kind_key).lower())
         for asset_id in ids:
             base = str(asset_id).split(".")[0]
+            spec_row = spec_entries.get(asset_id) or spec_entries.get(base) or {}
             if base in disk_all:
-                diagnostics["already_on_disk"].append(asset_id)
-                continue
+                # 文件在，但像素撑不起声明尺寸 → 不算就绪，排进重烧
+                if _undersized_on_disk(game_dir, base, spec_row.get("display_size"),
+                                       spec_row.get("frame_size")):
+                    diagnostics.setdefault("undersized", []).append(asset_id)
+                else:
+                    diagnostics["already_on_disk"].append(asset_id)
+                    continue
             if kind is None:
                 if str(kind_key).lower() in NOT_IMAGE_KINDS:
                     # 音频/字体：合法声明，但不是本流水线的产物。
@@ -200,7 +238,7 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
                 else:
                     diagnostics["skipped_kind"].append({"id": asset_id, "type": kind_key})
                 continue
-            spec_entry = spec_entries.get(asset_id) or spec_entries.get(base) or {}
+            spec_entry = spec_row
             entry = {"id": asset_id, "kind": kind,
                      "display_size": _display_size(kind, spec_entry, ref_w, ref_h)}
             if asset_id in derived_desc or base in derived_desc:
