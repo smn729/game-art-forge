@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -137,7 +137,7 @@
   "review": {
     "why": "每轮挑一个游戏量缺口→跑 all→记账；不许靠人记上次做到哪儿",
     "scan": "跳过 `.` 与 `_` 开头的目录（_tools/_ui_kit/_fixture_* 不是游戏）",
-    "done_rule": "art-brief + ui-spec + theme.tres 齐、且 all 的 rc ∈ {0,10}",
+    "done_rule": "三件齐 + 主题最新（ui_theme_build --check=0）+ 已接进 project.godot（art_wire.check_wired）+ 截图回归非 FAIL；素材数量只量化不阻塞",
     "commit": {
       "when": "只在 status=done 时提交",
       "whitelist": [
@@ -168,7 +168,13 @@
       },
       "commit_gate": "status==done 但 after 不达标 → 降为 blocked，不提交",
       "lock_guard": "输出里出现单实例锁/exit 75 → 记 gap（环境忙），不当成 FAIL；提交白名单含 .e2e/baseline.*"
-    }
+    },
+    "hard_gap_prefixes": [
+      "缺 ",
+      "截图回归失败",
+      "theme.tres 过期",
+      "主题没接进"
+    ]
   },
   "derive": {
     "derived_background": {

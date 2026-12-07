@@ -357,7 +357,7 @@ def t14_measure(tmp: str) -> None:
     art_spec.write_spec(game, art_spec.build_spec(art_derive.derive(game), game))
     os.makedirs(os.path.join(game, "ui"), exist_ok=True)
     io.open(os.path.join(game, "ui", "theme.tres"), "w", encoding="utf-8").write("; x")
-    fact2 = art_review.measure(game)
+    fact2 = art_review.measure(game, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
     check("三件齐后 done=True", fact2["done"] is True, str(fact2["gaps"]))
 
 
@@ -939,23 +939,23 @@ def t31_visual_gate(tmp):
     recipe = "visual:\n\t@echo \"visual.py: %s\"\n"
 
     io.open(os.path.join(root, "justfile"), "w", encoding="utf-8").write(recipe % "PASS  grid=0.0%")
-    ok = ar.measure(root, with_visual=True)
+    ok = ar.measure(root, with_visual=True, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
     check("视觉 PASS 时算达标", ok["done"] is True, str(ok["gaps"]))
     check("视觉状态被记下", (ok.get("visual") or {}).get("status") == "pass", str(ok.get("visual")))
 
     io.open(os.path.join(root, "justfile"), "w", encoding="utf-8").write(recipe % "FAIL  grid=9.0%")
-    bad = ar.measure(root, with_visual=True)
+    bad = ar.measure(root, with_visual=True, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
     check("视觉 FAIL 时不算达标", bad["done"] is False, str(bad["gaps"]))
     check("缺口写明截图回归失败",
           any(g.startswith("截图回归失败") for g in bad["gaps"]), str(bad["gaps"]))
 
     io.open(os.path.join(root, "justfile"), "w", encoding="utf-8").write(recipe % "GAP —— 没基线")
-    gap = ar.measure(root, with_visual=True)
+    gap = ar.measure(root, with_visual=True, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
     check("没基线只记未验，不算失败", gap["done"] is True, str(gap["gaps"]))
     check("未验也要在缺口里露出来",
           any(g.startswith("截图回归未验") for g in gap["gaps"]), str(gap["gaps"]))
 
-    fresh = ar.measure(root)
+    fresh = ar.measure(root, theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
     check("不传 with_visual 就不跑截图（快路径）",
           (fresh.get("visual") or {}).get("status") == "skip", str(fresh.get("visual")))
 
@@ -985,6 +985,33 @@ def t33_lock_reason(tmp):
     check("锁冲突时 visual_probe 判 gap", got["status"] == "gap", got.get("status"))
     check("detail 点明是锁", "单实例锁" in (got.get("detail") or ""), got.get("detail"))
 
+def t34_measure_hardens(tmp):
+    """「done」必须自证：主题过期 / 没接线 都不能算达标"""
+    import art_review as rv
+    check("主题最新无缺口", rv.theme_gap(0, "") is None)
+    check("主题过期算缺口", "过期" in (rv.theme_gap(1, "") or ""))
+    check("输入缺失算缺口", "输入缺失" in (rv.theme_gap(2, "") or ""))
+    check("接线正常无缺口", rv.wire_gap({"wired": True}) is None)
+    check("没接线算缺口", "死文件" in (rv.wire_gap({"wired": False}) or ""))
+    check("过期是硬缺口", rv.is_hard_gap("theme.tres 过期（ui-plan 改过但没重建）"))
+    check("没接线是硬缺口", rv.is_hard_gap("主题没接进 project.godot（theme.tres 是死文件）"))
+    check("无背景只是量化不算硬缺口", not rv.is_hard_gap("无背景贴图"))
+    check("截图失败是硬缺口", rv.is_hard_gap("截图回归失败：visual.py: FAIL"))
+    # 端到端：真造一个「有主题但没接线」的游戏，measure 必须判未完成
+    root = os.path.join(tmp, "t34")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "ui"))
+    with open(os.path.join(root, "design", "art-brief.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}')
+    with open(os.path.join(root, "design", "ui-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"schema_version":1,"components":[]}')
+    with open(os.path.join(root, "ui", "theme.tres"), "w", encoding="utf-8") as fh:
+        fh.write('[gd_resource type="Theme"]\n')
+    got = rv.measure(root)
+    joined = " / ".join(got["gaps"])
+    check("没接线的游戏 measure 判未完成", got["done"] is False, joined)
+    check("缺口点明是接线", any("接进 project.godot" in g for g in got["gaps"]), joined)
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -993,7 +1020,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens):
             fn(tmp)
             print()
     if FAILS:
@@ -1001,7 +1028,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（33 组全部通过）")
+    print("RESULT: PASS（34 组全部通过）")
     return 0
 
 

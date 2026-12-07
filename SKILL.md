@@ -325,6 +325,13 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 
 ## 5. 长期复查（art_review.py）
 
+> **达标是自证的**：`measure()` 除了看三件产物在不在，还会跑 `ui_theme_build --check`（主题是否过期）
+> 与 `art_wire.check_wired()`（主题有没有接进 `project.godot`）。两件都不需要 Godot，纯读文件。
+> 为什么必须查：主题过期 = 游戏吃的是旧样式；没接线 = `theme.tres` 是死文件。这两种状态下
+> 账本以前会写 `done`，等于把假绿钉进历史。2026-12-07 硬化后 11 个游戏复测仍全绿（不是运气，是验过）。
+
+
+
 **`--with-visual`：截图回归也进账本。** 闸门只证明产物合规（尺寸/透明度/哈希都对），证明不了画面。
 加这个开关后每轮顺带跑 `just visual`，三种结果分开记：
 

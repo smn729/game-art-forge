@@ -55,6 +55,9 @@ STATE_NAME = ".art-forge-state.json"
 STATE_SCHEMA = 1
 VISUAL_TIMEOUT = 420
 
+# 「做完」的硬缺口前缀：出现这些就算没达标（素材缺口只是量化，不阻塞）
+HARD_PREFIXES = ("缺 ", "截图回归失败", "theme.tres 过期", "主题没接进")
+
 BRIEF_REL = os.path.join("design", "art-brief.json")
 SPEC_REL = os.path.join("design", "ui-spec.json")
 THEME_REL = os.path.join("ui", "theme.tres")
@@ -195,8 +198,62 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
     return info
 
 
-def measure(game_dir: str, with_visual: bool = False) -> dict:
-    """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。"""
+def is_hard_gap(gap: str) -> bool:
+    for prefix in HARD_PREFIXES:
+        if gap.startswith(prefix):
+            return True
+    return False
+
+
+def theme_gap(rc: int, text: str) -> str:
+    """`ui_theme_build --check` 的结论 → 缺口。
+
+    主题是「计划 → 主题」的产物，计划改过没重建就等于游戏吃的是旧样式。
+    这一步不需要 Godot，纯读文件，所以可以直接放进每轮的量缺口里。
+    """
+    if rc == 0:
+        return None
+    if rc == 1:
+        return "theme.tres 过期（ui-plan 改过但没重建）"
+    if rc == 2:
+        return "theme 检查：输入缺失（先跑 spec）"
+    return "theme 检查失败（rc=%d）" % rc
+
+
+def wire_gap(info: dict) -> str:
+    """主题没接进 project.godot —— theme.tres 就是死文件，改了也没人吃。"""
+    if (info or {}).get("wired"):
+        return None
+    return "主题没接进 project.godot（theme.tres 是死文件）"
+
+
+def theme_check(game_dir: str) -> tuple:
+    """跑 `ui_theme_build --check`，返回 (rc, 输出)。纯读文件，不碰 Godot。"""
+    try:
+        proc = subprocess.run([PY, os.path.join(TOOLS, "ui_theme_build.py"),
+                               "--game-dir", game_dir, "--check"],
+                              capture_output=True, text=True)
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    except OSError:
+        return -1, "跑不起来"
+
+
+def wire_check(game_dir: str) -> dict:
+    try:
+        import art_wire
+        return art_wire.check_wired(game_dir)
+    except Exception:
+        return {"wired": False, "error": "接线检查跑不起来"}
+
+
+def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_probe=None) -> dict:
+    """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。
+
+    theme_probe / wire_probe 可注入：单测里不想为了「主题最新」去真生成一份主题，
+    就让调用方给一个假探针，测的仍然是我的判断逻辑。
+    """
+    theme_probe = theme_probe or theme_check
+    wire_probe = wire_probe or wire_check
     gaps = []
     if not os.path.isfile(os.path.join(game_dir, BRIEF_REL)):
         gaps.append("缺 art-brief.json")
@@ -215,11 +272,20 @@ def measure(game_dir: str, with_visual: bool = False) -> dict:
             counts = dict(brief["assets"]["counts"])
             # 素材缺口也记账，但**不**因此判游戏未完成——补素材要烧算力，
             # 属于人决定的事；这里只把差距量化出来给人看。
-            if counts["backgrounds"] == 0:
-                gaps.append("无背景贴图")
+            # asset_gaps 已经含「无背景贴图」，这里不再单独判，否则缺口重复计数
             gaps.extend(asset_gaps(counts, (brief.get("assets") or {}).get("declared_by_kind") or {}))
     except (ValueError, KeyError, OSError):
         gaps.append("derive 失败")
+
+    # 主题是不是最新、有没有接进工程 —— 两件都便宜（纯读文件），但都能让
+    # 「done」变成假结论：主题过期 = 吃旧样式，没接线 = 主题根本没生效。
+    rc, text = theme_probe(game_dir)
+    reason = theme_gap(rc, text)
+    if reason:
+        gaps.append(reason)
+    reason = wire_gap(wire_probe(game_dir))
+    if reason:
+        gaps.append(reason)
 
     visual = visual_probe(game_dir) if with_visual else {"status": "skip", "detail": "未检查"}
     if with_visual and visual["status"] == "fail":
@@ -228,7 +294,7 @@ def measure(game_dir: str, with_visual: bool = False) -> dict:
         gaps.append("截图回归未验：%s" % visual["detail"])
 
     # 「缺 xxx」是硬缺口；截图回归失败也是硬缺口（画面真的变了）。
-    done = not any(g.startswith("缺 ") or g.startswith("截图回归失败") for g in gaps)
+    done = not any(is_hard_gap(g) for g in gaps)
     return {"gaps": gaps, "counts": counts, "visual": visual, "done": done}
 
 
