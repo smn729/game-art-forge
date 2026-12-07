@@ -1277,6 +1277,44 @@ def t40_not_image_kinds(tmp):
     check("非图像资产不进 brief", not ({"sfx-hit", "bgm-main", "cjk-font"} & set(ids)), str(ids))
     check("推导的背景照常补", "bg-main" in ids, str(ids))
 
+def t41_undersized_assets(tmp):
+    """素材像素小于声明显示尺寸 → 只能放大显示，必糊。只量化，不判死。"""
+    print("T41 素材像素小于声明")
+    import art_review as rv
+    from PIL import Image
+
+    root = os.path.join(tmp, "t41")
+    os.makedirs(os.path.join(root, "assets", "sprites"))
+    os.makedirs(os.path.join(root, "assets", "backgrounds"))
+
+    Image.new("RGBA", (59, 59), (1, 2, 3, 255)).save(
+        os.path.join(root, "assets", "sprites", "small.png"))
+    Image.new("RGBA", (384, 384), (1, 2, 3, 255)).save(
+        os.path.join(root, "assets", "sprites", "ok.png"))
+    Image.new("RGB", (1024, 1024), (1, 2, 3)).save(
+        os.path.join(root, "assets", "backgrounds", "bg.png"))
+
+    brief = {"assets": {"spec_entries": {
+        "small": {"display_size": [384, 384]},      # 59 vs 384 = 6.5x
+        "ok": {"display_size": [384, 384]},         # 正好
+        "bg": {"display_size": [1280, 720]},        # 1.25x，容忍
+        "missing": {"display_size": [128, 128]},    # 磁盘没有，不报
+    }}}
+    got = rv.declared_size_problems(root, brief)
+    ids = {item["id"] for item in got}
+    check("小于声明太多才报", ids == {"small"}, str(ids))
+    check("差 1.25 倍不报", "bg" not in ids, str(ids))
+    check("磁盘没有的不报", "missing" not in ids, str(ids))
+    check("ratio 算得对", abs(got[0]["ratio"] - 59 / 384.0) < 0.01, str(got[0]))
+
+    # 精灵表按每帧算，不拿整张表的像素比
+    Image.new("RGBA", (1152, 2688), (1, 2, 3, 255)).save(
+        os.path.join(root, "assets", "sprites", "sheet.png"))
+    sheet_brief = {"assets": {"spec_entries": {
+        "sheet": {"display_size": [128, 128], "frame_size": [384, 384]}}}}
+    check("精灵表按帧尺寸算", rv.declared_size_problems(root, sheet_brief) == [],
+          str(rv.declared_size_problems(root, sheet_brief)))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1285,7 +1323,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets):
             fn(tmp)
             print()
     if FAILS:
@@ -1293,7 +1331,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（40 组全部通过）")
+    print("RESULT: PASS（41 组全部通过）")
     return 0
 
 

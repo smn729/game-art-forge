@@ -213,6 +213,71 @@ def asset_gaps(counts: dict, declared_by_kind) -> list:
     return gaps
 
 
+# 需要放大多少倍才算「撑不满」。背景图放大 1.2x 完全无害（本来就该软），
+# 而 59px 去铺 384px（6.5x）会糊成一团。取 1.5x 作分界。
+UNDERSIZE_MAX_ZOOM = 1.5
+
+
+def _actual_texture(game_dir: str, asset_id: str) -> str:
+    """找出游戏实际使用的那张图：优先 pack_manifest 里登记的 sheet，其次静态图。"""
+    manifest = os.path.join(game_dir, "assets", "meta", "pack_manifest.json")
+    try:
+        with open(manifest, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        doc = {}
+    for row in doc.get("assets") or []:
+        if isinstance(row, dict) and row.get("id") == asset_id and row.get("sheet"):
+            candidate = os.path.join(game_dir, "assets", "sprites", str(row["sheet"]))
+            if os.path.isfile(candidate):
+                return candidate
+    for sub in ("sprites", "backgrounds", "ui"):
+        candidate = os.path.join(game_dir, "assets", sub, asset_id + ".png")
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def declared_size_problems(game_dir: str, brief: dict) -> list:
+    """声明尺寸 vs 文件像素：返回 [{id, declared, actual, ratio}]。
+
+    为什么只查「文件比声明小」：`display_size` 是**显示多大**，文件像素小于它
+    就只能放大显示，必糊；文件更大只是多余像素（缩小显示无损），不算问题。
+
+    2026-12-08 实测：afterlight-survival 的 spec 写 384/512，磁盘上全是 59×59
+    （v1.8.1 修 display_size 优先级之前生成的旧产物），需放大 6.5~8.7 倍。
+    """
+    entries = (brief.get("assets") or {}).get("spec_entries") or {}
+    problems = []
+    for asset_id, entry in sorted(entries.items()):
+        want = entry.get("display_size")
+        if not (isinstance(want, list) and len(want) == 2 and want[0] > 0):
+            continue
+        # 先看有没有精灵表：probe-ld 的 runner.png（59px）是遗留静图，
+        # 游戏实际吃 runner-sheet.png（每帧 384）—— 查错文件会得出假缺口。
+        path = _actual_texture(game_dir, str(asset_id))
+        if path is None:
+            continue
+        try:
+            from PIL import Image
+        except ImportError:
+            return []
+        try:
+            with Image.open(path) as image:
+                actual = [int(image.size[0]), int(image.size[1])]
+        except Exception:  # noqa: BLE001
+            continue
+        # 精灵表按每帧尺寸算，不能拿整张表的像素比
+        frame = entry.get("frame_size")
+        if isinstance(frame, list) and len(frame) == 2 and frame[0]:
+            actual = [int(frame[0]), int(frame[1])]
+        ratio = min(actual[0] / float(want[0]), actual[1] / float(want[1]))
+        if ratio * UNDERSIZE_MAX_ZOOM < 1.0:
+            problems.append({"id": asset_id, "declared": want,
+                             "actual": actual, "ratio": round(ratio, 3)})
+    return problems
+
+
 VISUAL_MARKS = ("PASS", "FAIL", "GAP")
 
 
@@ -343,12 +408,14 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
         gaps.append("缺 theme.tres")
 
     counts = {"sprites": 0, "backgrounds": 0, "ui": 0, "declared": 0}
+    brief_doc = {}
     try:
         proc = subprocess.run([PY, os.path.join(TOOLS, "art_derive.py"),
                                "--game-dir", game_dir, "--json"],
                               capture_output=True, text=True)
         if proc.returncode == EXIT_OK:
             brief = json.loads(proc.stdout)
+            brief_doc = brief
             counts = dict(brief["assets"]["counts"])
             # 素材缺口也记账，但**不**因此判游戏未完成——补素材要烧算力，
             # 属于人决定的事；这里只把差距量化出来给人看。
@@ -359,6 +426,12 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
 
     # 主题是不是最新、有没有接进工程 —— 两件都便宜（纯读文件），但都能让
     # 「done」变成假结论：主题过期 = 吃旧样式，没接线 = 主题根本没生效。
+    undersized = declared_size_problems(game_dir, brief_doc) if brief_doc else []
+    if undersized:
+        worst = min(undersized, key=lambda item: item["ratio"])
+        gaps.append("素材像素小于声明（%d 件，最严重 %s 需放大 %.1fx）"
+                    % (len(undersized), worst["id"], 1.0 / worst["ratio"]))
+
     rc, text = theme_probe(game_dir)
     reason = theme_gap(rc, text)
     if reason:

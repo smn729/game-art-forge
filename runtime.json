@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -220,6 +220,14 @@
         "i-am-rich-and-good": 0.0
       },
       "todo": "真正该测的是跨运行起始帧一致性（Page.reload 后再抓一帧比结构指纹），待单独做"
+    },
+    "undersized_assets": {
+      "why": "display_size 是「显示多大」，文件像素小于它就只能放大显示必糊；afterlight 的 spec 写 384/512，磁盘全是 59x59（v1.8.1 修优先级前的旧产物），需放大 6.5~8.7x",
+      "rule": "只看「文件比声明小」：放大倍数 > 1.5x 才报（背景 1.2x 无害，59→384 必糊）",
+      "sheet": "精灵表按 frame_size 算，不拿整张表的像素比",
+      "wrong_file": "先查 pack_manifest 里登记的 sheet，避免把遗留静图当实际素材（probe-ld 的 runner.png 59px 是遗留，游戏吃 runner-sheet.png 每帧 384）",
+      "tolerance": "UNDERSIZE_MAX_ZOOM = 1.5",
+      "effect": "写进 gaps，不单独判死（afterlight 是 skeleton，本来就 unverified）"
     }
   },
   "derive": {
