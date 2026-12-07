@@ -233,6 +233,14 @@ wide establishing shot`）一次就对了。
 但推导层只透传 `type/display_size/frame_size/animation`，13 件资产全被判成「空 desc」，
 下游只能拿 id 拼出 `grape` 这种不构成美术描述的词。补上 `shape/note/desc` 后 0 件空 desc。
 
+### 2.9.2 音频与字体不是「翻译失败」
+
+`asset-spec.json` 里 `type: sfx / bgm / font` 是合法声明，但不归本流水线生成。
+它们归到 `diagnostics.not_image` 并打印一行「非图像资产 N 件（sfx）—— 合法声明，但不由本流水线生成」，
+**不进** `skipped_kind`、**不进** forge brief。混进 `skipped_kind` 会让人以为类型没配、翻译失败。
+
+真未知类型（如 `quantum-hologram`）仍然进 `skipped_kind`，这是要人补 `KIND_MAP` 的信号。
+
 ### 2.10 已有素材要认领，别当成空仓
 
 `asset-spec.json` 缺失或不完整时，推导层不会假装这个游戏没有美术。它按**证据**认领：

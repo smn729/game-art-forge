@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.15.2",
+  "version": "1.16.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -265,6 +265,19 @@
       "why": "spec 里常写着人话（shape/note/desc），但推导层只认 desc 字段，13 件资产全被判空 desc，下游只能拿 id 硬拼出 grape 这种不构成美术描述的词",
       "priority": "--desc-file > 推导层 derived > spec 的 desc/shape/note/prompt > id 拼词（标 auto_desc）",
       "diagnostic": "diagnostics.spec_desc 记下哪些是取自 spec"
+    },
+    "not_image_kinds": {
+      "why": "spec 里 sfx/bgm/font 是合法声明，但不归本流水线生成；落进 skipped_kind 会让人以为「翻译失败」",
+      "kinds": [
+        "audio",
+        "bgm",
+        "font",
+        "music",
+        "sfx",
+        "sound",
+        "voice"
+      ],
+      "effect": "归到 diagnostics.not_image 并打印一行说明，不进 skipped_kind、不进 forge brief"
     }
   },
   "ui_texture": {

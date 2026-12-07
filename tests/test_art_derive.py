@@ -1243,6 +1243,40 @@ def t39_spec_desc(tmp):
     check("诊断记下 desc 来源", set(diag["spec_desc"]) == {"grape", "note-one"},
           str(diag["spec_desc"]))
 
+def t40_not_image_kinds(tmp):
+    """音频/字体是合法声明，但不该被当成「无法翻译的未知类型」。"""
+    print("T40 非图像资产不误报")
+    import art_assets as aa
+    import art_derive as ad
+
+    root = os.path.join(tmp, "t40")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "assets"))
+    spec = {"schema_version": 1, "style": {"name": "扁平"},
+            "assets": {
+                "hero": {"type": "sprite", "display_size": [64, 64], "shape": "hero"},
+                "sfx-hit": {"type": "sfx", "display_size": [0, 0]},
+                "bgm-main": {"type": "bgm"},
+                "cjk-font": {"type": "font"},
+                "mystery": {"type": "quantum-hologram"},
+            }}
+    with open(os.path.join(root, "assets", "asset-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(spec, ensure_ascii=False))
+
+    brief = ad.derive(root)
+    forge, diag = aa.build_forge_brief(brief, root)
+    not_image = {item["id"] for item in diag["not_image"]}
+    skipped = {item["id"] for item in diag["skipped_kind"]}
+    check("sfx 归到非图像", "sfx-hit" in not_image, str(not_image))
+    check("bgm 归到非图像", "bgm-main" in not_image, str(not_image))
+    check("font 归到非图像", "cjk-font" in not_image, str(not_image))
+    check("真未知类型仍进 skipped", "mystery" in skipped, str(skipped))
+    check("未知类型不算非图像", "mystery" not in not_image, str(not_image))
+    ids = [a["id"] for a in forge["assets"]]
+    check("图像资产照常出 brief", "hero" in ids, str(ids))
+    check("非图像资产不进 brief", not ({"sfx-hit", "bgm-main", "cjk-font"} & set(ids)), str(ids))
+    check("推导的背景照常补", "bg-main" in ids, str(ids))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1251,7 +1285,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds):
             fn(tmp)
             print()
     if FAILS:
@@ -1259,7 +1293,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（39 组全部通过）")
+    print("RESULT: PASS（40 组全部通过）")
     return 0
 
 

@@ -55,6 +55,11 @@ FORGE_CLI_CANDIDATES = (
 )
 
 # asset-spec.type → forge kind。只有这五类能过 forge 闸门。
+# 本流水线只产图。音频（sfx/bgm/music）与字体（font）在 spec 里合法存在，
+# 但它们不由 game-art-forge 生成 —— 要明确标成「不归我管」，
+# 而不是落进 skipped_kind 被当成「未知类型、无法翻译」。
+NOT_IMAGE_KINDS = {"sfx", "bgm", "music", "audio", "sound", "font", "voice"}
+
 KIND_MAP = {
     "static": "static",
     "sprite": "static",
@@ -178,7 +183,7 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
     spec_entries = (brief.get("assets") or {}).get("spec_entries") or {}
     assets = []
     diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": [], "derived": [],
-                   "spec_desc": []}
+                   "spec_desc": [], "not_image": []}
     for kind_key, ids in sorted(declared_by_kind.items()):
         kind = KIND_MAP.get(str(kind_key).lower())
         for asset_id in ids:
@@ -187,7 +192,13 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
                 diagnostics["already_on_disk"].append(asset_id)
                 continue
             if kind is None:
-                diagnostics["skipped_kind"].append({"id": asset_id, "type": kind_key})
+                if str(kind_key).lower() in NOT_IMAGE_KINDS:
+                    # 音频/字体：合法声明，但不是本流水线的产物。
+                    # 混进 skipped_kind 会让人以为「翻译失败」，其实是不该派。
+                    diagnostics.setdefault("not_image", []).append(
+                        {"id": asset_id, "type": kind_key})
+                else:
+                    diagnostics["skipped_kind"].append({"id": asset_id, "type": kind_key})
                 continue
             spec_entry = spec_entries.get(asset_id) or spec_entries.get(base) or {}
             entry = {"id": asset_id, "kind": kind,
@@ -301,9 +312,15 @@ def main(argv: list[str]) -> int:
     forge_brief, diagnostics = build_forge_brief(
         brief, game_dir, desc_map=desc_map, clip_type=args.clip_type)
 
+    if diagnostics["not_image"]:
+        kinds = sorted({str(item["type"]).lower() for item in diagnostics["not_image"]})
+        print("art_assets: 非图像资产 %d 件（%s）—— 合法声明，但不由本流水线生成"
+              % (len(diagnostics["not_image"]), "/".join(kinds)))
     if not forge_brief["assets"]:
         print("art_assets: 没有待补资产（声明项都已在磁盘上，或没有 asset-spec 声明）")
-        print("  提示：没有 assets/asset-spec.json 的游戏，资产清单只能靠人写")
+        if diagnostics["skipped_kind"]:
+            print("  有 %d 件声明无法翻译（类型不在 KIND_MAP 里）"
+                  % len(diagnostics["skipped_kind"]))
         return EXIT_OK
 
     if not forge_brief["style_anchor"]:
