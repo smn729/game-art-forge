@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -316,6 +316,33 @@
         "voice"
       ],
       "effect": "归到 diagnostics.not_image 并打印一行说明，不进 skipped_kind、不进 forge brief"
+    },
+    "style_anchor": {
+      "why": "dodge-runner / neon-breaker 的 spec 只有 palette/outline/shading/light、没有 name，旧版只拼出「描边 #0B1020」——出图模型拿不到任何画风约束",
+      "reads": [
+        "name",
+        "shading",
+        "light.direction",
+        "outline_color",
+        "outline_weight_pct",
+        "pixel_art"
+      ],
+      "shading_words": {
+        "flat": "扁平色块",
+        "cel": "赛璐璐分色",
+        "gradient": "渐变",
+        "painted": "厚涂",
+        "pixel": "像素色阶"
+      },
+      "light_words": {
+        "none": "无写实光照",
+        "top": "顶部主光",
+        "topleft": "左上主光",
+        "front": "正面光",
+        "ambient": "环境光"
+      },
+      "free_text": "shading 不在词表里就原样用（作者写的本来就是事实）",
+      "dedupe": "name 里已经写过的事实不重复"
     }
   },
   "ui_texture": {

@@ -1494,6 +1494,36 @@ def t45_texture_material(tmp):
     check("纹理肉眼可辨（std > 8）", grain_std > 8.0,
           "flat=%.2f grain=%.2f" % (flat_std, grain_std))
 
+def t46_style_anchor(tmp):
+    """style_anchor 要把 spec 里写了的画风字段都翻出来，不编造没写的。"""
+    print("T46 style_anchor 抽取")
+    import art_assets as aa
+
+    # 只有 palette/outline/shading/light、没有 name（dodge-runner 的真实结构）
+    bare = {"style": {"name": None, "outline_color": "#0B1020",
+                      "shading": "flat", "light": {"direction": "none"}}}
+    got = aa._style_anchor(bare)
+    check("shading 被翻出来", "扁平色块" in got, got)
+    check("light 被翻出来", "无写实光照" in got, got)
+    check("描边仍在", "描边 #0B1020" in got, got)
+
+    # name 里已经写了的事实不重复
+    named = {"style": {"name": "扁平高对比矢量 / 无写实光照", "shading": "flat",
+                       "light": {"direction": "none"}, "outline_color": "#10131C"}}
+    got2 = aa._style_anchor(named)
+    check("name 已含的事实不重复", got2.count("无写实光照") == 1, got2)
+
+    # shading 是自由文本时原样带上
+    free = {"style": {"name": "末日美漫", "shading": "hard comic shadow（硬边墨影）",
+                      "light": {"direction": "top"}}}
+    got3 = aa._style_anchor(free)
+    check("自由文本 shading 原样带", "hard comic shadow" in got3, got3)
+    check("top 翻成顶部主光", "顶部主光" in got3, got3)
+
+    # 什么都没有时返回空串（不编造）
+    empty = aa._style_anchor({"style": {}})
+    check("没有风格字段就返回空", empty == "", repr(empty))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1502,7 +1532,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor):
             fn(tmp)
             print()
     if FAILS:
@@ -1510,7 +1540,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（45 组全部通过）")
+    print("RESULT: PASS（46 组全部通过）")
     return 0
 
 

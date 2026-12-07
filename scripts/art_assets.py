@@ -173,13 +173,43 @@ def _undersized_on_disk(game_dir: str, asset_id: str, want, frame=None) -> bool:
     return ratio * 1.5 < 1.0      # 需要放大超过 1.5x
 
 
+# shading / light 的取值 → 人话。只翻译 spec 里**已经写了**的事实，
+# 不替作者补他没写的风格。
+SHADING_WORDS = {"flat": "扁平色块", "cel": "赛璐璐分色", "gradient": "渐变",
+                 "painted": "厚涂", "pixel": "像素色阶"}
+LIGHT_WORDS = {"none": "无写实光照", "top": "顶部主光", "topleft": "左上主光",
+               "front": "正面光", "ambient": "环境光"}
+
+
 def _style_anchor(brief: dict) -> str:
-    """画风一句话：游戏自己的风格名 + 描边事实。不编造没写的风格。"""
+    """画风一句话：游戏自己的风格名 + 描边事实 + shading/light。
+
+    不编造没写的风格，但要把 spec 里**写了**的字段都翻出来 ——
+    dodge-runner / neon-breaker 的 spec 只有 palette/outline/shading/light、
+    没有 name，旧版只拼出「描边 #0B1020」，一句话里没有任何「画风」信息，
+    出图模型拿不到可用约束（2026-12-08）。
+    """
     style = brief.get("style") or {}
     name = str(style.get("name") or "").strip()
     parts = []
     if name:
         parts.append(name)
+    # 已经写进 name 的事实不再重复（hop-runner 的名字里就有「无写实光照」）
+    blob = name.lower()
+    shading = str(style.get("shading") or "").strip().lower()
+    # shading 常常是一句人话（`hard comic shadow（硬边墨影，2-3 阶）`），
+    # 不在词表里就直接用原文 —— 那本来就是作者写的画风事实。
+    shading_word = SHADING_WORDS.get(shading) or (
+        str(style.get("shading") or "").strip() if shading else "")
+    if shading_word and shading_word.lower() not in blob and shading not in blob:
+        parts.append(shading_word)
+    light = style.get("light")
+    if isinstance(light, dict):
+        light = light.get("direction")
+    light = str(light or "").strip().lower()
+    light_word = LIGHT_WORDS.get(light, "")
+    if light_word and light_word not in blob:
+        parts.append(light_word)
     if style.get("outline_color"):
         weight = style.get("outline_weight_pct")
         parts.append("描边 %s%s" % (

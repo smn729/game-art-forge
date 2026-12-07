@@ -220,6 +220,24 @@ wide establishing shot`）一次就对了。
 已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
 所以这是「兜底」，不会覆盖任何人的美术决定。
 
+### 2.9.0 style_anchor 要把 spec 写了的画风都翻出来
+
+出图模型靠 `style_anchor` 一句约束画风。旧版只读 `name` + `outline`，于是
+dodge-runner / neon-breaker 这种**只写 palette/outline/shading/light、没写 name** 的 spec
+只拼出一句「描边 #0B1020」——没有任何画风信息。
+
+现在读六个字段：
+
+| 字段 | 例子 |
+|---|---|
+| `name` | 粗墨线末日美漫（Pulp Comic） |
+| `shading` | `flat`→扁平色块、`cel`→赛璐璐分色、`gradient`→渐变、`painted`→厚涂；**不在词表里就原样用** |
+| `light.direction` | `none`→无写实光照、`top`→顶部主光、`topleft`→左上主光 |
+| `outline_color` / `outline_weight_pct` | 描边 #111116 4.0% |
+| `pixel_art` | 像素风 |
+
+两条约束：`name` 里已经写过的事实不重复；一个字段都没有时返回空串（不编造风格）。
+
 ### 2.9.1 spec 里写着的人话别丢
 
 `asset-spec.json` 的每条资产除了尺寸，常带着作者写的描述字段：`shape` / `note` / `desc`。

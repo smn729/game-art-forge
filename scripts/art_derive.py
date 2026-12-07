@@ -512,12 +512,18 @@ def derive_style(source: dict, asset_spec, game: dict) -> dict:
                     (name, source.get("shape") or "", source.get("rendering_mode") or "",
                      game.get("genre") or "", " ".join(game.get("tags") or [])))
     pixel = any(sig.lower() in blob for sig in PIXEL_SIGNALS)
+    # shading / light 是 spec 里常写、但旧版整个丢掉的字段。
+    # dodge-runner 的 spec 写着 `"shading": "flat"`、`"light": {"direction": "none"}`，
+    # 丢了它们 style_anchor 只剩一句「描边 #0B1020」——出图模型拿不到画风约束。
+    spec_style = (asset_spec or {}).get("style") or {}
     return {
         "name": name or None,
         "pixel_art": pixel,
         "source": source.get("source"),
         "outline_color": source.get("outline_color"),
         "outline_weight_pct": source.get("outline_weight_pct"),
+        "shading": spec_style.get("shading"),
+        "light": spec_style.get("light"),
     }
 
 
