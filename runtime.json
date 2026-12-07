@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.15.0",
+  "version": "1.15.2",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -203,6 +203,23 @@
       "how": "把所有 .e2e/baseline.png 缩成 32x32 灰度指纹，两两平均差 >= 99% 相似即判定雷同",
       "effect": "雷同的游戏记 unverified，缺口写「基线图与 <另一个游戏> 雷同（疑似跨游戏污染）」，不得记 done",
       "evidence": "2026-12-08 实测：merge-watermelon / neon-breaker / stack-runner 三仓 baseline.png 两两 97.7%~99.6% 相同（merge 与 stack 早期 sha 完全相同 95c85736），而三者视口一个竖屏两个横屏；重建后内容区相同度降到 0.0%~2.5%"
+    },
+    "ready_drift": {
+      "what": "e2e 抓 ready.png 后 0.6s 再抓 ready2.png，算 drift 写进 last-run.json",
+      "verdict": "只记录，不判定",
+      "why": "它测的是「同一次运行内画面有没有动」，而目标是「起始帧每次运行是否确定」。合法的 ready 装饰动画会微动（stack-runner 0.07%），共享底座 game_shell.gd 的 _ready() 直接进 PLAYING（新游戏出生即动）；设 HARD 会误杀，且 L4 基线本来就容忍 12%",
+      "measured": {
+        "dodge-runner": 0.0,
+        "hop-runner": 0.0,
+        "math-gate-runner": 0.0,
+        "merge-watermelon": 0.0,
+        "neon-breaker": 0.0,
+        "probe-ld": 0.0052,
+        "stack-runner": 0.0007,
+        "zombie-nightwatch": 0.0,
+        "i-am-rich-and-good": 0.0
+      },
+      "todo": "真正该测的是跨运行起始帧一致性（Page.reload 后再抓一帧比结构指纹），待单独做"
     }
   },
   "derive": {

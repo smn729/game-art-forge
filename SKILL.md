@@ -425,6 +425,12 @@ python3 scripts/art_review.py --games-dir /path/to/games --rounds 5
 卡牌在 y=350，中心落在空档位上，于是「输入链路正常」被误判成「断了」（2026-12-08 实测 4 pass / 3 fail）。
 坐标还要注意 stretch：画布被拉伸成 1280×900 而游戏视口是 640×480，直接点会偏一倍。
 
+**起始帧只记录不判定**：e2e 会在 `ready.png` 之后 0.6s 再抓一张算 drift，写进 `.e2e/last-run.json`。
+它测的是「同一次运行内画面有没有动」，**不是**「起始帧每次运行是否一致」——合法的 ready 态装饰动画
+会让画面微动（stack-runner 漂浮微尘 0.07%），而 L4 基线比对容忍 12%；共享底座 `game_shell.gd` 的
+`_ready()` 直接进 `PLAYING`，把它设成 HARD 等于让新游戏出生即 FAIL。真正的「跨运行起始帧一致性」
+是另一个量（`Page.reload` 后再抓一帧比结构指纹），尚未实现。
+
 **探针写法**（GDScript，Web 专用）：
 
 ```gdscript
