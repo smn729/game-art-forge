@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -640,6 +641,55 @@ def t23_engine(tmp: str) -> None:
           (not live["ok"] and bool(live["error"])))
 
 
+def t24_godot_sh_guard(tmp: str) -> None:
+    """vendored godot.sh 必须拒绝「要 4.4.1 却给 4.7.2」——这是两轮 build 失败的根因"""
+    print("T24 godot.sh 版本断言：错引擎必须响亮失败")
+    sh = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "vendor", "godot.sh")
+    check("vendored godot.sh 存在", os.path.isfile(sh))
+    if not os.path.isfile(sh):
+        return
+
+    # 找一个真实存在的 .app 内二进制当「错误引擎」；没有则不硬造（不伪造结论）
+    fake = ""
+    for root_dir in ("/Applications", os.path.expanduser("~/Applications")):
+        if not os.path.isdir(root_dir):
+            continue
+        for name in sorted(os.listdir(root_dir)):
+            if not name.endswith(".app"):
+                continue
+            exe = os.path.join(root_dir, name, "Contents", "MacOS", "Godot")
+            if os.path.isfile(exe) and not name.startswith("Godot_4.4.1"):
+                fake = exe
+                break
+        if fake:
+            break
+    if not fake:
+        print("   skip：机器上没有非 4.4.1 的 Godot.app 可当负样本")
+        return
+
+    env = dict(os.environ)
+    env["GODOT_VERSION"] = "4.4.1"
+    env["GODOT_BIN"] = fake
+    proc = subprocess.run([sh, "--version"], capture_output=True, text=True,
+                          env=env, timeout=60, check=False)
+    text = (proc.stdout or "") + (proc.stderr or "")
+    check("错引擎被拒（rc=127）", proc.returncode == 127)
+    check("提示里说清是版本不符", "版本不符" in text)
+    check("提示里同时给出期望与实际版本", "4.4.1" in text and "实际" in text)
+
+    # 正样本：真 4.4.1 必须正常出声
+    real = os.path.expanduser("~/Applications/Godot_4.4.1.app/Contents/MacOS/Godot")
+    if os.path.isfile(real):
+        env["GODOT_BIN"] = real
+        ok = subprocess.run([sh, "--version"], capture_output=True, text=True,
+                            env=env, timeout=60, check=False)
+        out = (ok.stdout or "") + (ok.stderr or "")
+        check("真 4.4.1 放行且版本正确", ok.returncode == 0 and out.strip().startswith("4.4.1"))
+    else:
+        print("   skip：本机没装 Godot_4.4.1.app")
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -647,7 +697,7 @@ def main() -> int:
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
-                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine):
+                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard):
             fn(tmp)
             print()
     if FAILS:
@@ -655,7 +705,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（23 组全部通过）")
+    print("RESULT: PASS（24 组全部通过）")
     return 0
 
 

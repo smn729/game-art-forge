@@ -7,10 +7,11 @@
 # the portable hammer.
 #
 # Resolution order (per GODOT_VERSION, default 4.4.1):
-#   4.4.1: $GODOT_BIN → `godot` on PATH → the two usual app bundles (legacy chain).
+#   4.4.1: $GODOT_BIN → $GODOT_BIN_4_4_1 → Godot_4.4.1.app → `godot` on PATH → legacy bundles.
 #   4.6.3: $GODOT_BIN_4_6_3 → Godot_4.6.3.app in /Applications → ~/Applications.
 #          NEVER falls through to the 4.4.1 chain — a missing 4.6.3 must fail 127.
 #   Unknown GODOT_VERSION: exit 2 (config error, never coerced).
+#   Any resolution then fails 127 if the resolved .app's Info.plist version != VERSION.
 # A missing binary must fail loudly (127), never degrade into a hang.
 #
 # One-instance discipline (Owner 2026-11-19, hardened 2026-11-23): only ONE Godot
@@ -28,8 +29,16 @@ VERSION="${GODOT_VERSION:-4.4.1}"
 
 case "$VERSION" in
   4.4.1)
+    # 先找「版本明确」的 4.4.1 安装，再退到历史路径（Godot.app 可能已被升级成别的版本，
+    # 2026-12-07 实测：Godot.app 变成 4.7.2，于是一个 pin 4.4.1 的游戏静默跑在 4.7.2 上）。
     if [ -n "${GODOT_BIN:-}" ]; then
       BIN="$GODOT_BIN"
+    elif [ -n "${GODOT_BIN_4_4_1:-}" ]; then
+      BIN="$GODOT_BIN_4_4_1"
+    elif [ -x /Applications/Godot_4.4.1.app/Contents/MacOS/Godot ]; then
+      BIN=/Applications/Godot_4.4.1.app/Contents/MacOS/Godot
+    elif [ -x "$HOME/Applications/Godot_4.4.1.app/Contents/MacOS/Godot" ]; then
+      BIN="$HOME/Applications/Godot_4.4.1.app/Contents/MacOS/Godot"
     elif command -v godot >/dev/null 2>&1; then
       BIN="$(command -v godot)"
     elif [ -x /Applications/Godot.app/Contents/MacOS/Godot ]; then
@@ -37,8 +46,8 @@ case "$VERSION" in
     elif [ -x "$HOME/Applications/Godot.app/Contents/MacOS/Godot" ]; then
       BIN="$HOME/Applications/Godot.app/Contents/MacOS/Godot"
     else
-      echo "godot.sh: no Godot 4 binary found (tried \$GODOT_BIN, PATH, /Applications, ~/Applications)" >&2
-      echo "godot.sh: install Godot 4 or export GODOT_BIN=/path/to/Godot" >&2
+      echo "godot.sh: no Godot 4 binary found (tried \$GODOT_BIN, \$GODOT_BIN_4_4_1, Godot_4.4.1.app, PATH, Godot.app)" >&2
+      echo "godot.sh: install Godot 4.4.1 (official 2025-03-05 build 49a5bc7b6) or export GODOT_BIN_4_4_1=/path/to/Godot" >&2
       exit 127
     fi
     ;;
@@ -65,6 +74,24 @@ esac
 if [ ! -x "$BIN" ]; then
   echo "godot.sh: '$BIN' is not executable" >&2
   exit 127
+fi
+
+# 版本断言：从 .app 的 Info.plist 读版本（不启进程，零成本）。
+# 宁可在这里响亮失败，也不要静默用错引擎跑出「一遍全绿但构建装不上」的结果。
+APP_PLIST=""
+case "$BIN" in
+  *"/Contents/MacOS/"*)
+    APP_PLIST="${BIN%/Contents/MacOS/*}/Contents/Info.plist"
+    ;;
+esac
+if [ -n "$APP_PLIST" ] && [ -f "$APP_PLIST" ]; then
+  BIN_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PLIST" 2>/dev/null || true)"
+  if [ -n "$BIN_VERSION" ] && [ "$BIN_VERSION" != "$VERSION" ]; then
+    echo "godot.sh: 版本不符 —— 要 ${VERSION}，'$BIN' 实际是 $BIN_VERSION" >&2
+    echo "godot.sh: 拒绝用错引擎运行（会让构建断言失败、产物静默错版）" >&2
+    echo "godot.sh: 安装 Godot_${VERSION}.app 或 export GODOT_BIN_${VERSION//./_}=/path/to/Godot" >&2
+    exit 127
+  fi
 fi
 
 TOOLS_DIR="$(cd "$(dirname "$0")" && pwd)"
