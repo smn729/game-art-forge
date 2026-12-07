@@ -45,6 +45,7 @@ game-asset-forge 工厂：真的去 ComfyUI 烧图、过素材闸门、出审图
 | `gate` | theme + 贴图 | ui_gate + ui_audit 结论 | 部分是 |
 | `assets` | art-brief | 统御 forge 生成素材 | 否 |
 | `survey` | 一个 games 目录 | 每个游戏的缺口表 | 否 |
+| `review` | 一个 games 目录 | 每轮推进一个游戏 + 状态账本 | 部分是 |
 
 ## 关键实现约束（都是踩过的坑）
 
@@ -97,7 +98,7 @@ game-asset-forge 工厂：真的去 ComfyUI 烧图、过素材闸门、出审图
 ## 验收
 
 ```bash
-python3 tests/test_art_derive.py      # RESULT: PASS（12 组）
+python3 tests/test_art_derive.py      # RESULT: PASS（15 组）
 python3 -m pytest tests/ -q           # 12 passed
 ```
 
@@ -109,6 +110,18 @@ python3 -m pytest tests/ -q           # 12 passed
 | merge-watermelon | 360×640 | PASS |
 | math-gate-runner | 1280×720 | PASS |
 | afterlight-survival | 1280×720 | ENV_GAP（`engine_version=4.6.3`，本机只装 4.4.1） |
+
+## 长期复查
+
+```bash
+python3 scripts/art_review.py --games-dir /path/to/games --rounds 3
+```
+
+每轮挑一个游戏跑完整流程并记账，状态落 `<games-dir>/.art-forge-state.json`。
+完成判定：`art-brief.json` + `ui-spec.json` + `theme.tres` 三件齐，且闸门 rc ∈ {0,10}。
+背景贴图缺失记缺口但不阻断——补素材要烧算力，人决定。
+
+2026-12-07 实测（3 个游戏的副本）：3 轮 3/3 完成，剩余缺口只有「无背景贴图」。
 
 ## 已知边界
 

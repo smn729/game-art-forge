@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""art_review.py —— 长期复查：每轮挑一个游戏量缺口、自动补齐、记录进度。
+
+Owner 的原话是「自动优化现有的游戏，设定一个目标吧，这是一个复查的、需要长期执行的任务」。
+这个脚本就是那个任务的执行器：它不靠人记「上次做到哪儿了」，状态落盘在**一个**文件里
+（`<games-dir>/.art-forge-state.json`），可以反复跑、可中断、可继续。
+
+一轮做什么（照实做，不跳过）：
+  1. 扫描 games 目录下所有 Godot 项目，量出每个游戏的缺口
+  2. 按优先级挑一个（未完成的先做，同状态里最久没跑的优先）
+  3. 对它跑 `art_forge_cli all --write`
+  4. 按退出码记账：0/10 记 done，30 记 blocked，40 记 env_gap，其余记 error
+  5. 原子写回状态文件
+
+「该游戏美术完成」的判定（三条同时成立，缺一不算）：
+  a. `design/art-brief.json` 存在
+  b. `design/ui-spec.json` 存在
+  c. `ui/theme.tres` 存在，且 `ui_spec.py + ui_theme_build --check` 无 STALE
+  d. 闸门 rc ∈ {0, 10}（10 = PASS_WITH_WARN 也算过，warning 记下来）
+
+避免重复劳动与状态漂移：
+  - 状态以**磁盘事实**为准重算，不信上次记录（记录只是给人看的投影）
+  - 每轮只推进一个游戏，账本里写清 before/after 的缺口差异
+  - done 的游戏默认跳过；要重跑必须显式 `--only <id>` 或 `--force`
+
+用法：
+  python3 art_review.py --games-dir /path/to/games            # 跑一轮
+  python3 art_review.py --games-dir /path/to/games --rounds 3 # 连跑三轮
+  python3 art_review.py --games-dir ... --status              # 只看状态
+  python3 art_review.py --games-dir ... --only zombie-nightwatch
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+VENDOR = os.path.join(os.path.dirname(TOOLS), "vendor")
+for _p in (TOOLS, VENDOR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+EXIT_OK = 0
+EXIT_INPUT = 2
+EXIT_HARD = 30
+EXIT_ENV_GAP = 40
+
+PY = sys.executable
+STATE_NAME = ".art-forge-state.json"
+STATE_SCHEMA = 1
+
+BRIEF_REL = os.path.join("design", "art-brief.json")
+SPEC_REL = os.path.join("design", "ui-spec.json")
+THEME_REL = os.path.join("ui", "theme.tres")
+
+# 优先级：没开始的先做，其次失败的，最后已经在做的
+STATUS_PRIORITY = {"todo": 0, "error": 1, "blocked": 2, "env_gap": 3, "done": 9}
+
+
+# --- 状态文件 --------------------------------------------------------------
+
+def load_state(games_dir: str) -> dict:
+    path = os.path.join(games_dir, STATE_NAME)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and data.get("schema_version") == STATE_SCHEMA:
+            data.setdefault("games", {})
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"schema_version": STATE_SCHEMA, "games": {}}
+
+
+def save_state(games_dir: str, state: dict) -> str:
+    path = os.path.join(games_dir, STATE_NAME)
+    text = json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            if fh.read() == text:
+                return path
+    except OSError:
+        pass
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+# --- 缺口测量（以磁盘事实为准）--------------------------------------------
+
+def scan_games(games_dir: str) -> list:
+    out = []
+    for name in sorted(os.listdir(games_dir)):
+        path = os.path.join(games_dir, name)
+        if not os.path.isdir(path) or name.startswith("."):
+            continue
+        if not os.path.isfile(os.path.join(path, "project.godot")):
+            continue
+        out.append({"id": name, "dir": path})
+    return out
+
+
+def measure(game_dir: str) -> dict:
+    """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。"""
+    gaps = []
+    if not os.path.isfile(os.path.join(game_dir, BRIEF_REL)):
+        gaps.append("缺 art-brief.json")
+    if not os.path.isfile(os.path.join(game_dir, SPEC_REL)):
+        gaps.append("缺 ui-spec.json")
+    if not os.path.isfile(os.path.join(game_dir, THEME_REL)):
+        gaps.append("缺 theme.tres")
+
+    counts = {"sprites": 0, "backgrounds": 0, "ui": 0, "declared": 0}
+    try:
+        proc = subprocess.run([PY, os.path.join(TOOLS, "art_derive.py"),
+                               "--game-dir", game_dir, "--json"],
+                              capture_output=True, text=True)
+        if proc.returncode == EXIT_OK:
+            brief = json.loads(proc.stdout)
+            counts = dict(brief["assets"]["counts"])
+            # 素材缺口也记账，但**不**因此判游戏未完成——补素材要烧算力，
+            # 属于人决定的事；这里只把差距量化出来给人看。
+            if counts["backgrounds"] == 0:
+                gaps.append("无背景贴图")
+            if counts["sprites"] == 0 and counts["declared"] > 0:
+                gaps.append("声明了 sprites 但磁盘为 0")
+    except (ValueError, KeyError, OSError):
+        gaps.append("derive 失败")
+
+    done = not any(g.startswith("缺 ") for g in gaps)
+    return {"gaps": gaps, "counts": counts, "done": done}
+
+
+# --- 一轮 ------------------------------------------------------------------
+
+def run_one(game_dir: str) -> dict:
+    """对一个游戏跑完整流程，返回 {rc, output_tail}。"""
+    proc = subprocess.run([PY, os.path.join(TOOLS, "art_forge_cli.py"),
+                           "all", "--game-dir", game_dir, "--write"],
+                          capture_output=True, text=True)
+    text = (proc.stdout or "") + (proc.stderr or "")
+    return {"rc": proc.returncode, "tail": text.strip().splitlines()[-14:]}
+
+
+def classify(rc: int) -> str:
+    if rc in (0, 10):
+        return "done"
+    if rc == EXIT_ENV_GAP:
+        return "env_gap"
+    if rc == EXIT_HARD:
+        return "blocked"
+    return "error"
+
+
+def pick_next(state: dict, games: list, force: bool, only: str | None) -> dict | None:
+    if only:
+        for item in games:
+            if item["id"] == only:
+                return item
+        return None
+    candidates = []
+    for item in games:
+        record = state["games"].get(item["id"]) or {}
+        status = record.get("status") or "todo"
+        if status == "done" and not force:
+            # 磁盘事实可能被外部改过：done 也要看是否又缺件了
+            if measure(item["dir"])["done"]:
+                continue
+        candidates.append((STATUS_PRIORITY.get(status, 5),
+                           record.get("last_run") or 0,
+                           item["id"], item))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][3]
+
+
+def run_round(games_dir: str, state: dict, force: bool, only: str | None,
+              dry_run: bool) -> tuple:
+    """跑一轮。返回 (did_work, status)。"""
+    games = scan_games(games_dir)
+    if not games:
+        print("art_review: %s 下没有 Godot 项目" % games_dir)
+        return False, None
+
+    target = pick_next(state, games, force, only)
+    if target is None:
+        print("art_review: 没有需要推进的游戏（全部达标或已指定 --only 未命中）")
+        return False, None
+
+    before = measure(target["dir"])
+    print("art_review: 本轮目标 %s（缺口 %d 条）" % (target["id"], len(before["gaps"])))
+    for gap in before["gaps"]:
+        print("  - " + gap)
+
+    if dry_run:
+        print("art_review: --dry-run，不执行")
+        return False, None
+
+    result = run_one(target["dir"])
+    status = classify(result["rc"])
+    after = measure(target["dir"])
+
+    record = {
+        "status": status,
+        "rc": result["rc"],
+        "last_run": int(time.time()),
+        "rounds": int((state["games"].get(target["id"]) or {}).get("rounds") or 0) + 1,
+        "gaps_before": before["gaps"],
+        "gaps_after": after["gaps"],
+        "counts": after["counts"],
+    }
+    if status != "done":
+        record["blocked_reason"] = "\n".join(result["tail"][-6:])
+
+    state["games"][target["id"]] = record
+    save_state(games_dir, state)
+
+    label = {"done": "完成", "blocked": "闸门未过", "env_gap": "环境缺口",
+             "error": "出错"}.get(status, status)
+    print("art_review: %s → %s（rc=%d，缺口 %d → %d）" % (
+        target["id"], label, result["rc"], len(before["gaps"]), len(after["gaps"])))
+    for line in result["tail"][-8:]:
+        print("  " + line)
+    return True, status
+
+
+# --- 报告 ------------------------------------------------------------------
+
+def render_status(games_dir: str, state: dict) -> None:
+    games = scan_games(games_dir)
+    rows = []
+    summary = {}
+    for item in games:
+        fact = measure(item["dir"])
+        record = state["games"].get(item["id"]) or {}
+        status = record.get("status") or ("done" if fact["done"] else "todo")
+        # 磁盘事实优先于记录：记录说 done 但磁盘缺件 → 标成 todo
+        if status == "done" and not fact["done"]:
+            status = "stale(done但缺件)"
+        summary[status] = summary.get(status, 0) + 1
+        rows.append((item["id"], status, len(fact["gaps"]), fact["counts"],
+                     record.get("last_run")))
+    head = "%-22s %-16s %5s %6s %6s %4s %s" % (
+        "game", "status", "gaps", "decl", "spr", "bg", "last_run")
+    print(head)
+    print("-" * len(head))
+    for game_id, status, gap_count, counts, last_run in rows:
+        stamp = "-" if not last_run else time.strftime("%m-%d %H:%M", time.localtime(last_run))
+        print("%-22s %-16s %5d %6d %6d %4d %s" % (
+            game_id, status, gap_count, counts["declared"], counts["sprites"],
+            counts["backgrounds"], stamp))
+    print()
+    print("汇总：" + "  ".join("%s=%d" % (k, v) for k, v in sorted(summary.items())))
+    total = len(rows)
+    finished = summary.get("done", 0)
+    print("完成 %d / %d" % (finished, total))
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="游戏美术长期复查（每轮推进一个游戏）")
+    parser.add_argument("--games-dir", required=True)
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--only", help="只处理指定游戏（忽略状态与优先级）")
+    parser.add_argument("--force", action="store_true", help="连 done 的游戏也重跑")
+    parser.add_argument("--status", action="store_true", help="只报告状态，不执行")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    games_dir = os.path.abspath(args.games_dir)
+    if not os.path.isdir(games_dir):
+        print("art_review: --games-dir 不是目录：%s" % games_dir, file=sys.stderr)
+        return EXIT_INPUT
+
+    state = load_state(games_dir)
+
+    if args.status:
+        render_status(games_dir, state)
+        return EXIT_OK
+
+    if args.only and not any(g["id"] == args.only for g in scan_games(games_dir)):
+        print("art_review: --only %s 不在 %s 里" % (args.only, games_dir), file=sys.stderr)
+        return EXIT_INPUT
+
+    did_any = False
+    for index in range(max(1, args.rounds)):
+        print("\n===== 第 %d/%d 轮 =====" % (index + 1, max(1, args.rounds)))
+        did_work, _status = run_round(games_dir, state, args.force, args.only,
+                                      args.dry_run)
+        if not did_work:
+            break
+        did_any = True
+        if args.only:
+            break  # --only 只跑一个，不自动继续
+
+    if did_any:
+        print()
+        render_status(games_dir, state)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

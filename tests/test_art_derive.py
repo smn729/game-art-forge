@@ -28,6 +28,7 @@ for _p in (SCRIPTS, VENDOR):
 import art_core          # noqa: E402
 import art_derive        # noqa: E402
 import art_fit           # noqa: E402
+import art_review        # noqa: E402
 import art_spec          # noqa: E402
 
 FAILS = []
@@ -310,12 +311,63 @@ def t12_no_art(tmp: str) -> None:
           str(brief["ui"]["tokens"]))
 
 
+# --- T13 复查状态落盘幂等 ---------------------------------------------------
+def t13_state(tmp: str) -> None:
+    print("T13 长期复查状态落盘（原子 + 幂等）")
+    games_dir = os.path.join(tmp, "t13")
+    os.makedirs(games_dir, exist_ok=True)
+    state = art_review.load_state(games_dir)
+    check("无状态文件时给出空账本", state["games"] == {}, str(state))
+
+    state["games"]["g1"] = {"status": "done", "rc": 0, "rounds": 1, "last_run": 1}
+    path = art_review.save_state(games_dir, state)
+    mtime1 = os.stat(path).st_mtime_ns
+    art_review.save_state(games_dir, art_review.load_state(games_dir))
+    check("重复写状态 mtime 不变", os.stat(path).st_mtime_ns == mtime1)
+
+    # 损坏的状态文件不能炸掉整个复查任务
+    io.open(path, "w", encoding="utf-8").write("{坏掉的 json")
+    recovered = art_review.load_state(games_dir)
+    check("状态文件损坏时回落到空账本", recovered["games"] == {}, str(recovered))
+
+
+# --- T14 磁盘事实优先于记录 -------------------------------------------------
+def t14_measure(tmp: str) -> None:
+    print("T14 缺口测量以磁盘事实为准（不信上次记录）")
+    game = make_game(os.path.join(tmp, "t14"), project_text=PROJECT_PORTRAIT,
+                     game_json={"id": "t14"})
+    fact = art_review.measure(game)
+    check("缺 brief", any("art-brief" in g for g in fact["gaps"]), str(fact["gaps"]))
+    check("缺 spec", any("ui-spec" in g for g in fact["gaps"]), str(fact["gaps"]))
+    check("缺 theme", any("theme.tres" in g for g in fact["gaps"]), str(fact["gaps"]))
+    check("done=False", fact["done"] is False, str(fact["done"]))
+
+    # 补齐后 done=True
+    art_derive.write_brief(game, art_derive.derive(game))
+    art_spec.write_spec(game, art_spec.build_spec(art_derive.derive(game), game))
+    os.makedirs(os.path.join(game, "ui"), exist_ok=True)
+    io.open(os.path.join(game, "ui", "theme.tres"), "w", encoding="utf-8").write("; x")
+    fact2 = art_review.measure(game)
+    check("三件齐后 done=True", fact2["done"] is True, str(fact2["gaps"]))
+
+
+# --- T15 退出码分级 ---------------------------------------------------------
+def t15_classify(tmp: str) -> None:
+    print("T15 复查退出码分级（0/10 才算完成）")
+    check("rc 0 → done", art_review.classify(0) == "done")
+    check("rc 10 → done（带 warning 也算过）", art_review.classify(10) == "done")
+    check("rc 30 → blocked", art_review.classify(30) == "blocked")
+    check("rc 40 → env_gap", art_review.classify(40) == "env_gap")
+    check("rc 20 → error", art_review.classify(20) == "error")
+    check("rc 1 → error（STALE 不算完成）", art_review.classify(1) == "error")
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
         for fn in (t1_determinism, t2_roles, t3_contrast, t4_explicit, t5_geometry,
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
-                   t11_scan, t12_no_art):
+                   t11_scan, t12_no_art, t13_state, t14_measure, t15_classify):
             fn(tmp)
             print()
     if FAILS:
@@ -323,7 +375,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（12 组全部通过）")
+    print("RESULT: PASS（15 组全部通过）")
     return 0
 
 

@@ -14,7 +14,8 @@ game-art-forge（本项目）
   ├─ theme    ui-spec   ──→ ui/theme.tres               Godot 主题（字节确定）
   ├─ fit      Godot 实测 → design/ui-spec.json          按实际文本宽度回填几何（闭环）
   ├─ gate     贴图 + 实测 → rc 0/10/30/40               静态门 + 运行时门
-  └─ assets   art-brief ──→ 子进程统御 game-asset-forge  角色/物件/特效/背景/精灵表/分层塔
+  ├─ assets   art-brief ──→ 子进程统御 game-asset-forge  角色/物件/特效/背景/精灵表/分层塔
+  └─ review   多游戏批量 ──→ 每轮挑一个量缺口、自动补齐、记账   （长期复查任务）
 ```
 
 **为什么是一个技能而不是两个**：UI 与游戏资源共用同一份输入（`design/art-contract.json` 的 palette、
@@ -120,6 +121,26 @@ python3 $SK/scripts/art_forge_cli.py survey --games-dir /path/to/games
 2. **不加 padding**：audit 的 `min` 是 `max(控件当前尺寸, 内容最小尺寸)`，
    在它上面再加余量，下次量出来又更大（实测 231→235→239 一直长）。
 
+## 4.5 长期复查（`art_review.py`）
+
+Owner 要的「复查的、需要长期执行的任务」由这个脚本承担：
+
+```bash
+python3 $SK/scripts/art_review.py --games-dir /path/to/games --rounds 3
+python3 $SK/scripts/art_review.py --games-dir /path/to/games --status    # 只看账本
+python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只推一个
+```
+
+每轮：扫全部 Godot 项目 → 量缺口 → 按优先级挑一个 → 跑 `all --write` → 按退出码记账 →
+原子写回 `<games-dir>/.art-forge-state.json`。
+
+**「该游戏美术完成」的判定**（三条同时成立）：有 `art-brief.json`、有 `ui-spec.json`、
+有 `theme.tres`，且闸门 rc ∈ {0, 10}。背景贴图缺失只记缺口、**不阻断完成**——
+补素材要烧算力，属于人决定的事。
+
+**防状态漂移**：状态以磁盘事实重算，记录只是投影。记录说 done 但磁盘缺件，
+状态显示为 `stale(done但缺件)` 并被重新挑中。
+
 ## 5. 闸门
 
 | 门 | 判什么 | 谁能跑 |
@@ -149,6 +170,7 @@ scripts/
   art_derive.py        内容 → art-brief（确定性推导）
   art_spec.py          art-brief → ui-spec.json（只增不减）
   art_fit.py           Godot 实测 → 回填几何（闭环、幂等）
+  art_review.py        长期复查：每轮推进一个游戏 + 状态账本
   ui_spec.py           规格校验 → ui-plan.json
   ui_theme_build.py    plan → theme.tres（字节确定）
   ui_gate.py           静态贴图门
@@ -160,7 +182,7 @@ vendor/
   godot_import.py      导入判定
   engine_version.py    版本路由（4.4.1 / 4.6.3）
 tests/
-  test_art_derive.py   推导层 12 组回归（脚本式）
+  test_art_derive.py   推导层 15 组回归（脚本式）
   test_ui_pipeline.py  规格/主题/闸门 12 条（pytest）
 ```
 
@@ -168,7 +190,7 @@ tests/
 
 ```bash
 cd ~/.agents/skills/game-art-forge
-python3 tests/test_art_derive.py        # 期望 RESULT: PASS（12 组）
+python3 tests/test_art_derive.py        # 期望 RESULT: PASS（15 组）
 python3 -m pytest tests/ -q             # 期望 12 passed
 
 # 真项目端到端（幂等：连跑两轮 spec sha 必须一致）
