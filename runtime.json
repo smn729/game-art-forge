@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -125,5 +125,13 @@
       "lock_backoff_sec": 5,
       "binary_assert": "vendor/godot.sh 解析完从 .app/Contents/Info.plist 读 CFBundleShortVersionString（不启进程）与 GODOT_VERSION 比对，不符 exit 127 并说明「拒绝用错引擎运行」"
     }
+  },
+  "games_tools_dir": "/Volumes/SeagateDisk/dsh_data/games/_tools",
+  "land": {
+    "why": "forge 交付的是 dist/{assets/*.png,manifest.json}；游戏吃的是 assets/<type_dir>/*.png + assets/asset-manifest.json。两张清单字段不同，中间必须转一次，图才不会停在 dist。",
+    "how": "art_land.py 把 dist 清单翻译成 adopt 认得的 assets[]，写进 assets/_forge-staging/asset-manifest.json，再调 games/_tools/assets.py adopt（算 sha256/bytes、按 type 选目录、按 sha 去重，全在那边，不复制一遍）。",
+    "idempotent": "adopt 每次刷 updated_at 与每条 added_at；本模块比对这些时间戳之外的一切，相同就把旧字节原样写回。实测二跑 sha 与 mtime 都不变。",
+    "inputs": "assets/_forge-batches/dist/manifest.json",
+    "outputs": "assets/sprites/<id>.png 等 + assets/asset-manifest.json（disclosure_required=true）"
   }
 }

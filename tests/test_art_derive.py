@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 
+from PIL import Image
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
 SCRIPTS = os.path.join(SKILL, "scripts")
@@ -27,6 +29,7 @@ for _p in (SCRIPTS, VENDOR):
         sys.path.insert(0, _p)
 
 import art_core          # noqa: E402
+import art_land          # noqa: E402
 import art_derive        # noqa: E402
 import art_fit           # noqa: E402
 import art_assets        # noqa: E402
@@ -690,6 +693,62 @@ def t24_godot_sh_guard(tmp: str) -> None:
         print("   skip：本机没装 Godot_4.4.1.app")
 
 
+def t25_land(tmp: str) -> None:
+    """land：forge dist → 游戏 assets/ + asset-manifest.json，且二跑零漂移"""
+    print("T25 land：dist 落盘 + 清单登记 + 幂等")
+    import art_land
+    root = os.path.join(tmp, "t25")
+    os.makedirs(os.path.join(root, "assets", "_forge-batches", "dist", "assets"), exist_ok=True)
+    srcs = {}
+    for name, color in (("u-a", (200, 60, 40, 255)), ("z-b", (40, 200, 60, 255))):
+        rel = "assets/%s.png" % name
+        path = os.path.join(root, "assets", "_forge-batches", "dist", rel)
+        Image.new("RGBA", (59, 59), color).save(path)
+        srcs[name] = rel
+    dist = {"schema_version": "1.0", "assets": [
+        {"id": "u-a", "kind": "static", "file": srcs["u-a"], "pixel_size": [59, 59]},
+        {"id": "z-b", "kind": "static", "file": srcs["z-b"], "pixel_size": [59, 59]},
+    ]}
+    io.open(os.path.join(root, "assets", "_forge-batches", "dist", "manifest.json"),
+            "w", encoding="utf-8").write(json.dumps(dist, ensure_ascii=False))
+
+    tools = art_land.tools_dir()
+    adopt = os.path.join(tools, "assets.py") if tools else ""
+    if not adopt or not os.path.isfile(adopt):
+        print("   skip：没找到 games/_tools/assets.py（%r）" % tools)
+        return
+
+    state = art_land.land(root, write=True)
+    check("land 退出码 0", state.get("exit") == 0,
+          "实际 %r %r" % (state.get("exit"), state.get("detail")))
+    manifest_path = os.path.join(root, "assets", "asset-manifest.json")
+    doc = json.loads(io.open(manifest_path, encoding="utf-8").read())
+    by_id = {row["id"]: row for row in doc.get("assets") or []}
+    check("清单登记 2 条", set(by_id) == {"u-a", "z-b"}, "实际 %r" % sorted(by_id))
+    check("static 映射成 sprite", by_id["u-a"]["type"] == "sprite")
+    check("落盘到 sprites/", by_id["u-a"]["path"] == "sprites/u-a.png",
+          "实际 %r" % by_id["u-a"]["path"])
+    check("标记披露", by_id["u-a"]["disclosure_required"] is True)
+    check("provider=comfyui", by_id["u-a"]["source"]["provider"] == "comfyui")
+    check("文件真的落地", os.path.isfile(os.path.join(root, "assets", "sprites", "u-a.png")))
+    check("尺寸写进清单", by_id["u-a"]["size"] == {"w": 59, "h": 59},
+          "实际 %r" % (by_id["u-a"].get("size"),))
+
+    first = io.open(manifest_path, "rb").read()
+    mtime = os.stat(manifest_path).st_mtime
+    again = art_land.land(root, write=True)
+    check("二跑仍 rc=0", again.get("exit") == 0)
+    check("二跑清单字节不变", io.open(manifest_path, "rb").read() == first,
+          "adopt 会刷 updated_at/added_at，必须还原")
+    check("二跑 mtime 不变", os.stat(manifest_path).st_mtime == mtime)
+
+    missing = os.path.join(tmp, "t25_empty")
+    os.makedirs(missing, exist_ok=True)
+    empty = art_land.land(missing, write=True)
+    check("缺 dist 清单报 INPUT(2)", empty.get("exit") == 2, "实际 %r" % (empty.get("exit"),))
+    check("错误点明缺清单", "manifest" in str(empty.get("detail")))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -697,7 +756,7 @@ def main() -> int:
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
-                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard):
+                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land):
             fn(tmp)
             print()
     if FAILS:
@@ -705,7 +764,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（24 组全部通过）")
+    print("RESULT: PASS（25 组全部通过）")
     return 0
 
 

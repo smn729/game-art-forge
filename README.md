@@ -46,6 +46,7 @@ game-asset-forge 工厂：真的去 ComfyUI 烧图、过素材闸门、出审图
 | `selfcheck` | art-brief | 令牌对比度 / 可点面积报告 | 否 |
 | `gate` | theme + 贴图 | ui_gate + ui_audit 结论 | 部分是 |
 | `assets` | art-brief | forge brief + `forge init` 校验（`--dispatch` 才烧图） | 否 |
+| `land` | forge `dist/manifest.json` | `assets/sprites/*.png` + `assets/asset-manifest.json`（幂等） | 否 |
 | `survey` | 一个 games 目录 | 每个游戏的缺口表 | 否 |
 | `review` | 一个 games 目录 | 每轮推进一个游戏 + 状态账本 | 部分是 |
 

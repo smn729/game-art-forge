@@ -258,6 +258,16 @@ def stage_assets(game_dir: str, write: bool, dispatch: bool = False,
     return rc
 
 
+def stage_land(game_dir: str, write: bool) -> int:
+    """把 forge 的 dist 产物落进游戏仓（assets/ + asset-manifest.json）。"""
+    args = ["--game-dir", game_dir]
+    if write:
+        args.append("--write")
+    rc, out = _run("art_land.py", args)
+    _echo("land", rc, out)
+    return rc
+
+
 def stage_survey(games_dir: str) -> int:
     games_dir = os.path.abspath(games_dir)
     rows = []
@@ -318,7 +328,7 @@ def stage_survey(games_dir: str) -> int:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="游戏美术总控（game-art-forge）")
     parser.add_argument("stage", choices=("derive", "spec", "theme", "gate", "selfcheck",
-                                          "fit", "screen", "wire", "assets", "all", "survey"))
+                                          "fit", "screen", "wire", "assets", "land", "all", "survey"))
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--games-dir")
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
@@ -355,6 +365,8 @@ def main(argv: list[str]) -> int:
         return stage_screen(game_dir, args.write, args.with_gate)
     if args.stage == "fit":
         return stage_fit(game_dir, args.write)
+    if args.stage == "land":
+        return stage_land(game_dir, args.write)
     if args.stage == "assets":
         return stage_assets(game_dir, args.write, args.dispatch, args.desc_file)
 
@@ -397,6 +409,13 @@ def main(argv: list[str]) -> int:
             remaining = art_fit.compute_fit(current, probe.get("measurements") or {})
             if not remaining:
                 break
+    # forge 还没出过图时 land 无事可做：有 dist 清单才落盘，没有就跳过并说明，
+    # 不把这个可选阶段算进退出码（否则所有还没烧过图的游戏一跑 all 就是 INPUT 错）。
+    dist_manifest = os.path.join(game_dir, "assets", "_forge-batches", "dist", "manifest.json")
+    if os.path.isfile(dist_manifest):
+        codes.append(stage_land(game_dir, args.write))
+    else:
+        print("[land] 跳过：本仓还没有 forge 产物（assets/_forge-batches/dist/manifest.json 不存在）")
     codes.append(stage_screen(game_dir, args.write, gate=args.write))
     codes.append(stage_wire(game_dir, args.write))
     codes.append(stage_selfcheck(game_dir))

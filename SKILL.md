@@ -17,6 +17,7 @@ game-art-forge（本项目）
   ├─ wire     theme     ──→ project.godot [gui] theme/custom          接进游戏
   ├─ gate     贴图 + 实测 → rc 0/10/30/40               静态门 + 运行时门
   ├─ assets   art-brief ──→ forge brief ──→ 校验 ──→（显式 --dispatch）烧图
+  ├─ land     forge dist ──→ assets/sprites/*.png + asset-manifest.json（幂等）
   └─ review   多游戏批量 ──→ 每轮挑一个量缺口、自动补齐、记账   （长期复查任务）
 ```
 
@@ -177,6 +178,30 @@ theme/custom="res://ui/theme.tres"
 这是有意的统一，但也意味着**必须跑一次截图回归**才能判断布局有没有被顶破。
 无视觉能力时把截图路径交给人工确认，不要自称已目视通过。
 
+## 2.8 落进游戏仓（art_land.py）
+
+forge 的交付物是 `<批次>/dist/{assets/*.png, manifest.json}`——它只保证「图被批准、双哈希自洽」。
+游戏真正吃的是 `assets/sprites/<id>.png` 加 `assets/asset-manifest.json` 里的登记项
+（`test/art_test.gd` 就是照这份清单逐个 `ResourceLoader.exists` 的）。两张清单字段不同，
+中间不转一次，图永远停在 dist，游戏里什么都不会变。
+
+本阶段只做**清单翻译 + 调用**：把 dist 清单翻成 `assets.py adopt` 认得的 `assets[]`，
+写到 `assets/_forge-staging/asset-manifest.json`，再调 `games/_tools/assets.py adopt`。
+算 sha256/bytes、按 type 选目录、按 sha 去重、维护 `plan_sha256` 全在那边——不复制一遍逻辑，
+它改规则我们跟着改，永远只有一份真相。
+
+**幂等**：先比「id + sha256 是否都已在清单里」，是就不跑 adopt（adopt 会无条件 copy2 并刷
+`updated_at`/`added_at`，跑了 mtime 必变）；真的需要写时，写后把时间戳之外完全相同的情况
+还原成旧字节。实测二跑清单 sha 与 mtime 都不变。
+
+```bash
+python3 scripts/art_land.py --game-dir <游戏> --write
+python3 scripts/art_forge_cli.py land --game-dir <游戏> --write
+```
+
+`all` 里只有在 `assets/_forge-batches/dist/manifest.json` 存在时才跑 land，没有就打印
+「本仓还没有 forge 产物」跳过，不把这个可选阶段算进退出码。
+
 ## 3. 统御 game-asset-forge 的契约
 
 `assets` 阶段用**子进程**调 `~/.agents/skills/game-asset-forge/scripts/forge_cli.py`，
@@ -297,6 +322,7 @@ scripts/
   art_spec.py          art-brief → ui-spec.json（只增不减）
   art_fit.py           Godot 实测 → 回填几何（闭环、幂等）
   art_assets.py        art-brief → forge brief（kind 映射 / 缺件筛选 / 描述留痕）
+  art_land.py          forge dist → 游戏 assets/ + asset-manifest.json（翻译清单后调 assets.py adopt）
   art_review.py        长期复查：每轮推进一个游戏 + 状态账本
   ui_spec.py           规格校验 → ui-plan.json
   ui_theme_build.py    plan → theme.tres（字节确定）
