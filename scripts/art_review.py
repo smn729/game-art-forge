@@ -56,7 +56,8 @@ STATE_SCHEMA = 1
 VISUAL_TIMEOUT = 420
 
 # 「做完」的硬缺口前缀：出现这些就算没达标（素材缺口只是量化，不阻塞）
-HARD_PREFIXES = ("缺 ", "截图回归失败", "theme.tres 过期", "主题没接进")
+HARD_PREFIXES = ("缺 ", "截图回归失败", "theme.tres 过期", "主题没接进",
+                 "基线图与")
 
 BRIEF_REL = os.path.join("design", "art-brief.json")
 SPEC_REL = os.path.join("design", "ui-spec.json")
@@ -127,6 +128,56 @@ def baseline_state(game_dir: str) -> str:
     if not os.path.isfile(os.path.join(shots, "baseline.json")):
         return "never" if os.path.isfile(os.path.join(shots, "ready.png")) else "no_ready"
     return "ok"
+
+
+BASELINE_REL = os.path.join(".e2e", "baseline.png")
+CONTAMINATION_SIMILARITY = 0.99
+
+
+def _baseline_signature(path: str, side: int = 32):
+    """把基线图缩成 side×side 灰度数组当指纹。PIL 不可用返回 None。"""
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        with Image.open(path) as image:
+            small = image.convert("L").resize((side, side), Image.LANCZOS)
+            return np.asarray(small, dtype=np.float32)
+    except Exception:  # noqa: BLE001 — 读不了就当没有指纹
+        return None
+
+
+def find_baseline_twins(games: list) -> dict:
+    """找出「基线图和其他游戏雷同」的游戏 → {game_id: 另一个 game_id}。
+
+    为什么要这条：视觉基线是「这个游戏自己的画面」，一旦串成别的游戏的截图，
+    `just visual` 会拿两个游戏的画面互比 —— 表现是「截图回归失败」，
+    看起来像画风回归，实际是基线本身张冠李戴。
+    2026-12-08 实测：merge-watermelon 的 baseline.png 与 neon-breaker 的
+    逐像素 98.2% 相同、3×3 分块亮度逐格相等，而两者视口一个竖屏一个横屏。
+    """
+    signatures = {}
+    for item in games:
+        path = os.path.join(item["dir"], BASELINE_REL)
+        if not os.path.isfile(path):
+            continue
+        sig = _baseline_signature(path)
+        if sig is not None:
+            signatures[item["id"]] = sig
+    twins = {}
+    ids = sorted(signatures)
+    for index, left in enumerate(ids):
+        for right in ids[index + 1:]:
+            a, b = signatures[left], signatures[right]
+            if a.shape != b.shape:
+                continue
+            diff = float(abs(a - b).mean()) / 255.0
+            if 1.0 - diff >= CONTAMINATION_SIMILARITY:
+                twins.setdefault(left, right)
+                twins.setdefault(right, left)
+    return twins
 
 
 def scan_games(games_dir: str) -> list:
@@ -274,7 +325,8 @@ def wire_check(game_dir: str) -> dict:
         return {"wired": False, "error": "接线检查跑不起来"}
 
 
-def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_probe=None) -> dict:
+def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_probe=None,
+            twin_of: str = None) -> dict:
     """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。
 
     theme_probe / wire_probe 可注入：单测里不想为了「主题最新」去真生成一份主题，
@@ -325,6 +377,13 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     stage = read_stage(game_dir)
     base = baseline_state(game_dir)
     unverified = False
+    if twin_of:
+        # 基线图与另一个游戏的基线几乎逐像素相同 → 这张基线不是自己的画面。
+        # 2026-12-08 实测：merge-watermelon / neon-breaker / stack-runner 三仓
+        # 的 baseline.png 两两 97.7%~99.6% 相同（sha 完全相同的那一对已能复现），
+        # 而三者视口一个竖屏两个横屏 —— 拿它做截图回归只会得出假结论。
+        gaps.append("基线图与 %s 雷同（疑似跨游戏污染）" % twin_of)
+        unverified = True
     if stage in SKELETON_STAGES:
         # skeleton 是脚手架，玩法还没写，交互检查必然零变化（e2e 恒 4 pass / 3 fail）。
         # 它的「截图回归」不是失败，而是**无从验证** —— 如实记未验，不得记达标。
@@ -475,19 +534,21 @@ def classify(rc: int) -> str:
     return "error"
 
 
-def pick_next(state: dict, games: list, force: bool, only: str | None) -> dict | None:
+def pick_next(state: dict, games: list, force: bool, only: str | None,
+              twins: dict | None = None) -> dict | None:
     if only:
         for item in games:
             if item["id"] == only:
                 return item
         return None
+    twins = twins or {}
     candidates = []
     for item in games:
         record = state["games"].get(item["id"]) or {}
         status = record.get("status") or "todo"
         if status == "done" and not force:
             # 磁盘事实可能被外部改过：done 也要看是否又缺件了
-            if measure(item["dir"])["done"]:
+            if measure(item["dir"], twin_of=twins.get(item["id"]))["done"]:
                 continue
         candidates.append((STATUS_PRIORITY.get(status, 5),
                            record.get("last_run") or 0,
@@ -517,19 +578,22 @@ def decide_final_status(gate_status: str, after_done: bool,
 
 
 def run_round(games_dir: str, state: dict, force: bool, only: str | None,
-              dry_run: bool, with_visual: bool = False) -> tuple:
+              dry_run: bool, with_visual: bool = False,
+              twins: dict | None = None) -> tuple:
     """跑一轮。返回 (did_work, status)。"""
     games = scan_games(games_dir)
     if not games:
         print("art_review: %s 下没有 Godot 项目" % games_dir)
         return False, None
 
-    target = pick_next(state, games, force, only)
+    target = pick_next(state, games, force, only, twins)
     if target is None:
         print("art_review: 没有需要推进的游戏（全部达标或已指定 --only 未命中）")
         return False, None
 
-    before = measure(target["dir"], with_visual)
+    twins = twins or {}
+    twin = twins.get(target["id"])
+    before = measure(target["dir"], with_visual, twin_of=twin)
     print("art_review: 本轮目标 %s（缺口 %d 条）" % (target["id"], len(before["gaps"])))
     for gap in before["gaps"]:
         print("  - " + gap)
@@ -540,7 +604,7 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
 
     result = run_one(target["dir"])
     status = classify(result["rc"])
-    after = measure(target["dir"], with_visual)
+    after = measure(target["dir"], with_visual, twin_of=twin)
 
     record = {
         "status": status,
@@ -581,15 +645,17 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
 
 def render_status(games_dir: str, state: dict) -> None:
     games = scan_games(games_dir)
+    twins = find_baseline_twins(games)
     rows = []
     summary = {}
     for item in games:
         # 状态表默认不跑 visual（慢）。但如果账本里已经记了实测 PASS，
         # 就别用「没测」把它判回未验 —— 那会让跑过 --with-visual 的结果白费
         # （实测：i-am-rich 实测 PASS 后，--status 仍显示 unverified）。
-        fact = measure(item["dir"], with_visual=True) if (
+        twin = twins.get(item["id"])
+        fact = measure(item["dir"], with_visual=True, twin_of=twin) if (
             (state["games"].get(item["id"]) or {}).get("visual", {}).get("status") == "pass"
-        ) else measure(item["dir"])
+        ) else measure(item["dir"], twin_of=twin)
         record = state["games"].get(item["id"]) or {}
         status = record.get("status") or ("done" if fact["done"] else "todo")
         # 磁盘事实优先于记录：记录说 done 但磁盘缺件 → 按事实重判
@@ -617,7 +683,7 @@ def render_status(games_dir: str, state: dict) -> None:
     finished = summary.get("done", 0)
     print("完成 %d / %d" % (finished, total))
     if summary.get("unverified"):
-        print("未验 %d（美术已齐，但玩法没写/基线没建 —— 不是返工，是等逻辑）"
+        print("未验 %d（美术已齐，但玩法没写 / 基线没建 / 基线疑似串了别的游戏）"
               % summary["unverified"])
 
 
@@ -652,7 +718,8 @@ def main(argv: list[str]) -> int:
     for index in range(max(1, args.rounds)):
         print("\n===== 第 %d/%d 轮 =====" % (index + 1, max(1, args.rounds)))
         did_work, _status = run_round(games_dir, state, args.force, args.only,
-                                      args.dry_run, args.with_visual)
+                                      args.dry_run, args.with_visual,
+                                      find_baseline_twins(scan_games(games_dir)))
         if not did_work:
             break
         did_any = True

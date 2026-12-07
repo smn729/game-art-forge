@@ -1153,6 +1153,55 @@ def t37_stage_split(tmp):
     check("skeleton 但画面通过后不再写未验缺口",
           not any("stage=skeleton" in g for g in got3["gaps"]), str(got3["gaps"]))
 
+def t38_baseline_twins(tmp):
+    """跨游戏基线污染：两张基线几乎一样 → 记未验，不得当成截图回归通过。"""
+    print("T38 基线跨游戏污染")
+    import art_review as rv
+
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        print("  SKIP 缺 PIL/numpy")
+        return
+
+    def make(game, pattern):
+        root = os.path.join(tmp, "t38", game)
+        os.makedirs(os.path.join(root, "design"))
+        os.makedirs(os.path.join(root, "ui"))
+        os.makedirs(os.path.join(root, ".e2e"))
+        for rel, text in (("design/art-brief.json",
+                           '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}'),
+                          ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+                          ("ui/theme.tres", '[gd_resource type="Theme"]\n')):
+            with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        # 两游戏用同一张图当基线 → 模拟跨仓拷贝
+        image = Image.new("RGB", (64, 64), pattern)
+        image.save(os.path.join(root, ".e2e", "baseline.png"))
+        with open(os.path.join(root, ".e2e", "baseline.json"), "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        return {"id": game, "dir": root}
+
+    alpha = make("alpha", (10, 20, 30))
+    beta = make("beta", (10, 20, 30))
+    gamma = make("gamma", (200, 100, 50))
+    twins = rv.find_baseline_twins([alpha, beta, gamma])
+    check("雷同的基线被认出来", twins.get("alpha") == "beta" and twins.get("beta") == "alpha",
+          str(twins))
+    check("不同的基线不误报", "gamma" not in twins, str(twins))
+
+    got = rv.measure(alpha["dir"], theme_probe=lambda d: (0, ""),
+                     wire_probe=lambda d: {"wired": True}, twin_of="beta")
+    check("基线雷同的游戏不判达标", got["done"] is False, str(got["gaps"]))
+    check("缺口点明基线雷同",
+          any("基线图与 beta 雷同" in g for g in got["gaps"]), str(got["gaps"]))
+    check("基线雷同算未验而不是 blocked", got["unverified"] is True, "")
+
+    clean = rv.measure(gamma["dir"], theme_probe=lambda d: (0, ""),
+                       wire_probe=lambda d: {"wired": True})
+    check("没有雷同时不误伤", not any("雷同" in g for g in clean["gaps"]), str(clean["gaps"]))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1161,7 +1210,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins):
             fn(tmp)
             print()
     if FAILS:
@@ -1169,7 +1218,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（37 组全部通过）")
+    print("RESULT: PASS（38 组全部通过）")
     return 0
 
 

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.13.2",
+  "version": "1.14.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -197,6 +197,12 @@
       "fallback": "没有探针才回落盲点中心 / Space（老游戏不受影响）",
       "coord": "先 Emulation.setDeviceMetricsOverride 对齐游戏视口再 1:1 派发；画布被 stretch 拉伸时视口坐标与页面坐标不是一个比例",
       "owner": "/Volumes/SeagateDisk/dsh_data/games/_tools/e2e.py（共用检查器，本技能只依赖不改）"
+    },
+    "baseline_twins": {
+      "why": "视觉基线可能被跨游戏污染（拷贝/写错目录），此时 just visual 是拿两个游戏的画面互比，表现成「截图回归失败」，看起来像画风回归",
+      "how": "把所有 .e2e/baseline.png 缩成 32x32 灰度指纹，两两平均差 >= 99% 相似即判定雷同",
+      "effect": "雷同的游戏记 unverified，缺口写「基线图与 <另一个游戏> 雷同（疑似跨游戏污染）」，不得记 done",
+      "evidence": "2026-12-08 实测：merge-watermelon / neon-breaker / stack-runner 三仓 baseline.png 两两 97.7%~99.6% 相同（merge 与 stack 早期 sha 完全相同 95c85736），而三者视口一个竖屏两个横屏；重建后内容区相同度降到 0.0%~2.5%"
     }
   },
   "derive": {
