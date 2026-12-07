@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -291,6 +291,12 @@
     "type_ready": {
       "why": "字体/音频是一两个文件代表整类，id 与文件名常常对不上（spec 写 cjk-font，磁盘是 NotoSansSC-Regular.otf）",
       "rule": "该类型只要有文件在盘上就算就绪，不追 id 与文件名的对应"
+    },
+    "font_precheck": {
+      "why": "字体是主题的硬前置：没有它 default_font 为空、ui_audit 必判 HARD，而那时已白跑六个阶段",
+      "when": "art_derive 扫不到 assets/fonts/*.otf 时写一条 warning",
+      "stop": "art_forge_cli 的 all 在 derive 后看到这条 warning 就停，并打印 cp 命令",
+      "measured": "空白游戏（只有 project.godot + game.json）实测：derive 点名 → 停 → 补字体后 all 全 PASS"
     }
   },
   "assets_stage": {

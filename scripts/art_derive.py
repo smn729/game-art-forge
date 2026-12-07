@@ -909,6 +909,13 @@ def derive(game_dir: str) -> dict:
                         "美术方向全部靠兜底推导，建议人工补一份 art-contract")
     if asset_spec is None:
         warnings.append("没有 assets/asset-spec.json：素材清单只能靠扫描磁盘")
+    # 字体是主题的硬前置：没有它 default_font 为空，ui_audit 会 HARD_FAIL，
+    # 而那时候已经跑完 derive/spec/theme/fit/screen/wire 六个阶段了。
+    # 提前在这里点名，能省掉一整轮白跑（2026-12-08 空白游戏实测）。
+    font_files = _list_files(game_dir, FONT_DIRS, FONT_SUFFIXES)
+    if not font_files:
+        warnings.append("没有中文字体（assets/fonts/*.otf）：主题 default_font 会为空，"
+                        "ui_audit 必判 HARD；从 _tools/fonts/ 拷一份进 assets/fonts/")
 
     style = derive_style(source, asset_spec, game)
     token_info = derive_tokens(source, warnings)

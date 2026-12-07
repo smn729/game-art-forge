@@ -128,6 +128,13 @@ def stage_derive(game_dir: str, write: bool) -> int:
         args.append("--write")
     rc, out = _run("art_derive.py", args)
     _echo("derive", rc, out)
+    # 字体是主题的硬前置。缺它的话后面六个阶段全部白跑，最后在 ui_audit
+    # 才炸「default_font 为空」—— 在这里就拦下，把根因摆在第一步（2026-12-08）。
+    if "没有中文字体" in out:
+        print("  derive: 缺中文字体，停止（主题的 default_font 会是空的）")
+        print("  修法：cp _tools/fonts/NotoSansSC-Regular.otf %s/assets/fonts/"
+              % game_dir)
+        return EXIT_HARD
     return rc
 
 
@@ -419,6 +426,10 @@ def main(argv: list[str]) -> int:
 
     # all
     codes = [stage_derive(game_dir, args.write)]
+    # derive 缺字体时已经返回 HARD，别继续往下跑 —— 六个阶段全会白跑
+    if any(c in (EXIT_INPUT, EXIT_ENV_GAP, EXIT_HARD) for c in codes):
+        print("\nart_forge: 前序阶段失败，停止（不跳过闸门）")
+        return _worst(*codes)
     codes.append(stage_spec(game_dir, args.write, textured=args.textured,
                             procedural=args.procedural))
     codes.append(stage_texture(game_dir, args.write, args.material, args.seed))

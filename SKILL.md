@@ -220,6 +220,22 @@ wide establishing shot`）一次就对了。
 已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
 所以这是「兜底」，不会覆盖任何人的美术决定。
 
+### 2.8.1 没有中文字体就早停
+
+字体是主题的硬前置：没有它 `default_font` 为空、`ui_audit` 必判 HARD。旧行为是
+**跑完 derive/spec/texture/theme/fit/screen/wire 六个阶段后才在最后一步炸**。
+
+现在 `art_derive` 扫不到 `assets/fonts/*.otf` 就写一条 warning，`art_forge_cli all`
+看到它立刻停下并打印修法：
+
+```
+derive: 缺中文字体，停止（主题的 default_font 会是空的）
+修法：cp _tools/fonts/NotoSansSC-Regular.otf <游戏>/assets/fonts/
+```
+
+实测：空白游戏（只有 `project.godot` + `game.json`）→ derive 点名 → 停 → 补字体后
+`all` 全 PASS_WITH_WARN。省掉一整轮白跑。
+
 ### 2.9.0 style_anchor 要把 spec 写了的画风都翻出来
 
 出图模型靠 `style_anchor` 一句约束画风。旧版只读 `name` + `outline`，于是

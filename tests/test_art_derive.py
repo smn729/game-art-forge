@@ -1524,6 +1524,28 @@ def t46_style_anchor(tmp):
     empty = aa._style_anchor({"style": {}})
     check("没有风格字段就返回空", empty == "", repr(empty))
 
+def t47_font_precheck(tmp):
+    """没有中文字体时，derive 就要点名（主题 default_font 会空，ui_audit 必 HARD）。"""
+    print("T47 字体前置检查")
+    import art_derive as ad
+
+    bare = os.path.join(tmp, "t47")
+    os.makedirs(os.path.join(bare, "design"))
+    with open(os.path.join(bare, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t47","genre":"platformer"}')
+    got = ad.derive(bare)
+    joined = " / ".join(got.get("warnings") or [])
+    check("缺字体时 derive 点名", any("没有中文字体" in w for w in got.get("warnings") or []),
+          joined)
+    check("警告里给出修法", "assets/fonts" in joined, joined)
+
+    os.makedirs(os.path.join(bare, "assets", "fonts"))
+    open(os.path.join(bare, "assets", "fonts", "NotoSansSC-Regular.otf"), "wb").close()
+    got2 = ad.derive(bare)
+    check("有字体时不再点名",
+          not any("没有中文字体" in w for w in got2.get("warnings") or []),
+          " / ".join(got2.get("warnings") or []))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1532,7 +1554,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck):
             fn(tmp)
             print()
     if FAILS:
@@ -1540,7 +1562,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（46 组全部通过）")
+    print("RESULT: PASS（47 组全部通过）")
     return 0
 
 
