@@ -220,6 +220,24 @@ wide establishing shot`）一次就对了。
 已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
 所以这是「兜底」，不会覆盖任何人的美术决定。
 
+### 2.10 已有素材要认领，别当成空仓
+
+`asset-spec.json` 缺失或不完整时，推导层不会假装这个游戏没有美术。它按**证据**认领：
+
+| 证据 | 处理 |
+|---|---|
+| 脚本/场景里写了 `res://assets/sprites/x.png`，文件也在盘上 | 登记为 sprite（不会重烧） |
+| 同上，但文件缺失 | 登记为 sprite，记「需要生成」，warnings 点名 |
+| `assets/asset-manifest.json` 里登记过、文件在盘 | 登记（背景 / sprite 按目录判） |
+| 只有一个 PNG 躺在 `assets/sprites/`，没人引用、清单也没它 | **不登记**（可能是废弃素材，不替人做主） |
+
+字符串里拼出来的路径（`"res://assets/sprites/%s.png" % id`）一律跳过——那不是具体资产，
+登记进来只会造出 `%s` 这种幽灵条目（zombie-nightwatch 实测撞到过）。
+
+2026-12-07 实测：i-am-rich-and-good 有 4 张卡牌图被脚本引用、清单里也早有记录，
+但 `asset-spec.json` 不存在 → 改之前推导层报「一件都没声明」，明明有素材却像空仓。
+改之后 `declared` 从 0 变成 5，且没有触发任何重烧。
+
 ## 3. 统御 game-asset-forge 的契约
 
 `assets` 阶段用**子进程**调 `~/.agents/skills/game-asset-forge/scripts/forge_cli.py`，

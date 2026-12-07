@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
@@ -648,6 +649,121 @@ def derive_background(style: dict, title: str = "") -> dict:
     }
 
 
+CODE_REF_PREFIX = "res://assets/"
+REF_SCAN_SKIP = {".godot", ".git", "build", "exports", ".import", "node_modules", "addons",
+                 "assets"}
+REF_SCAN_MAX_FILES = 120
+REF_SCAN_MAX_BYTES = 400_000
+
+
+def _scan_asset_refs(game_dir: str) -> list:
+    """扫 .gd/.tscn 里引用的 res://assets/(sprites|backgrounds)/*.png。
+
+    只认字符串里直接写出来的路径（preload/load/贴图字段都长这样），不猜、不拼。
+    有界：最多 120 个文件 / 400KB，避免大仓把推导拖死。
+    """
+    found = set()
+    files = 0
+    budget = REF_SCAN_MAX_BYTES
+    stop = False
+    for root, dirs, names in os.walk(game_dir):
+        if stop:
+            break
+        dirs[:] = [d for d in sorted(dirs) if d not in REF_SCAN_SKIP and not d.startswith(".")]
+        for name in sorted(names):
+            if not name.endswith(".gd") and not name.endswith(".tscn"):
+                continue
+            path = os.path.join(root, name)
+            try:
+                size = os.path.getsize(path)
+                if size > budget:
+                    continue
+                text = io.open(path, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            budget -= size
+            files += 1
+            for line in text.splitlines():
+                idx = line.find(CODE_REF_PREFIX)
+                while idx >= 0:
+                    end = idx
+                    while end < len(line) and line[end] not in "\"' )},;\t":
+                        end += 1
+                    ref = line[idx:end]
+                    if ref.endswith(".png"):
+                        found.add(ref[len("res://"):])
+                    idx = line.find(CODE_REF_PREFIX, end if end > idx else idx + 1)
+            if files >= REF_SCAN_MAX_FILES:
+                stop = True
+                break
+    return sorted(found)
+
+
+def _manifest_assets(game_dir: str) -> list:
+    """读 assets/asset-manifest.json 里已登记、且文件真在盘上的 <id, kind>。
+
+    清单是「有人明确登记过这件东西在用」的记录，比猜测强得多。
+    """
+    doc = _read_json(game_dir, os.path.join("assets", "asset-manifest.json")) or {}
+    out = []
+    for row in doc.get("assets") or []:
+        if not isinstance(row, dict):
+            continue
+        path = str(row.get("path") or "")
+        ident = str(row.get("id") or "")
+        if not ident or not path.endswith(".png"):
+            continue
+        if not os.path.isfile(os.path.join(game_dir, "assets", path)):
+            continue
+        if path.startswith("backgrounds/"):
+            kind = "background"
+        elif path.startswith("sprites/"):
+            kind = "sprite"
+        else:
+            continue
+        out.append({"id": ident, "kind": kind, "path": "assets/" + path})
+    return out
+
+
+def derive_adopted_assets(spec_assets: dict, sprite_files: list, bg_files: list, refs: list,
+                          manifest_rows: list = ()) -> list:
+    """把「代码引用到、但 asset-spec 没声明」的图登记进清单。
+
+    只在有代码证据时登记：脚本里真的写了 res://assets/sprites/x.png。
+    光「磁盘上有个文件」不够——可能是废弃素材，凭什么替人决定它还在用。
+    2026-12-07 实测：i-am-rich-and-good 有 4 张卡牌图被脚本引用、清单里也早就有，
+    但 asset-spec 不存在 → 推导层报「一件都没声明」，明明有素材却像空仓。
+    """
+    declared = set(spec_assets)
+    disk = set(sprite_files) | set(bg_files)
+    adopted = []
+    for row in manifest_rows:
+        ident = str(row.get("id") or "")
+        if not ident or ident in declared:
+            continue
+        adopted.append({"id": ident, "kind": row["kind"],
+                        "why": "已在 asset-manifest 登记但 asset-spec 未声明", "on_disk": True})
+        declared.add(ident)
+    for rel in refs:
+        if any(tok in rel for tok in ("%s", "%d", "%i", "{", "}", "$")):
+            # 代码里拼出来的路径（"res://assets/sprites/%s.png" % id）不是具体资产，
+            # 拿它当声明只会造出 `%s` 这种幽灵条目。宁可不登记。
+            continue
+        stem = os.path.splitext(os.path.basename(rel))[0]
+        if stem in declared:
+            continue
+        is_bg = rel.startswith("assets/backgrounds/") or rel.startswith("assets/bg/")
+        adopted.append({
+            "id": stem,
+            "kind": "background" if is_bg else "sprite",
+            "why": ("代码引用且磁盘存在，asset-spec 未声明" if rel in disk
+                    else "代码引用但磁盘缺失，需要生成"),
+            "on_disk": rel in disk,
+        })
+        declared.add(stem)
+    return adopted
+
+
 def derive_assets(game_dir: str, asset_spec) -> dict:
     spec_assets = _normalize_spec_assets(asset_spec)
     sprite_files = _list_images(game_dir, SPRITE_DIRS)
@@ -661,12 +777,20 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
         kind = entry.get("type") or "unknown"
         by_type.setdefault(kind, []).append(key)
 
+    adopted = derive_adopted_assets(spec_assets, sprite_files, bg_files,
+                                    _scan_asset_refs(game_dir), _manifest_assets(game_dir))
+    for item in adopted:
+        by_type.setdefault(item["kind"], []).append(item["id"])
+    merged = sorted(set(declared) | {item["id"] for item in adopted})
+
     return {
-        "declared": declared,
-        "declared_by_kind": {k: sorted(v) for k, v in sorted(by_type.items())},
+        "declared": merged,
+        "declared_by_kind": {k: sorted(set(v)) for k, v in sorted(by_type.items())},
         "on_disk": {"sprites": sprite_files, "backgrounds": bg_files, "ui": ui_files},
-        "counts": {"declared": len(declared), "sprites": len(sprite_files),
-                   "backgrounds": len(bg_files), "ui": len(ui_files)},
+        "adopted": adopted,
+        "counts": {"declared": len(merged), "sprites": len(sprite_files),
+                   "backgrounds": len(bg_files), "ui": len(ui_files),
+                   "adopted": len(adopted)},
     }
 
 
@@ -703,6 +827,12 @@ def derive(game_dir: str) -> dict:
     components, added = derive_components(haystack)
 
     assets = derive_assets(game_dir, asset_spec)
+    if assets.get("adopted"):
+        gaps = [a["id"] for a in assets["adopted"] if not a.get("on_disk")]
+        warnings.append("asset-spec 未声明但代码/清单里有 %d 件素材，已按证据登记%s"
+                        % (len(assets["adopted"]),
+                           ("（其中 %d 件磁盘缺失，需要生成：%s）" % (len(gaps), "、".join(gaps)))
+                           if gaps else "（文件都在盘上，不会重烧）"))
     # 没有任何背景：补一张由本层推导的（只加声明，不加磁盘文件；缺口照旧算到生成之后）
     if not assets["counts"]["backgrounds"] and "background" not in assets["declared_by_kind"]:
         style_for_bg = dict(style or {})

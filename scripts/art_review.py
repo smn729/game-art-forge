@@ -111,6 +111,25 @@ def scan_games(games_dir: str) -> list:
     return out
 
 
+SPRITE_KINDS = ("sprite", "static", "sprites")
+
+
+def asset_gaps(counts: dict, declared_by_kind) -> list:
+    """素材类缺口（只量化，不判死）。纯函数，方便单测口径。
+
+    只看声明里**有没有 sprite 类资产**：declared 现在包含推导/采纳的背景，
+    用总数判断会把「只有一张背景」误报成「声明了 sprites 但磁盘为 0」（2026-12-07 实测）。
+    """
+    gaps = []
+    if counts.get("backgrounds", 0) == 0:
+        gaps.append("无背景贴图")
+    kinds = declared_by_kind or {}
+    spriteish = [k for k in kinds if str(k).lower() in SPRITE_KINDS]
+    if counts.get("sprites", 0) == 0 and spriteish:
+        gaps.append("声明了 sprites 但磁盘为 0")
+    return gaps
+
+
 def measure(game_dir: str) -> dict:
     """量缺口。全部读磁盘，不读状态文件——状态文件只是投影。"""
     gaps = []
@@ -133,8 +152,7 @@ def measure(game_dir: str) -> dict:
             # 属于人决定的事；这里只把差距量化出来给人看。
             if counts["backgrounds"] == 0:
                 gaps.append("无背景贴图")
-            if counts["sprites"] == 0 and counts["declared"] > 0:
-                gaps.append("声明了 sprites 但磁盘为 0")
+            gaps.extend(asset_gaps(counts, (brief.get("assets") or {}).get("declared_by_kind") or {}))
     except (ValueError, KeyError, OSError):
         gaps.append("derive 失败")
 

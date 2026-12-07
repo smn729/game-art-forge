@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -165,6 +165,18 @@
       "id": "bg-main",
       "desc": "空场景正面描述优先（具体地形/远景），否定词只做兜底；游戏名不进 desc（会诱发标题字）；调色板前 3 色照写",
       "lesson": "2026-12-07 实测三连：①只写 'full-screen game background' → 画出人物；②堆 no text/no letters → 仍硬画大字；③换成具体空场景描述 → 一次通过。"
+    },
+    "adopted_assets": {
+      "why": "asset-spec 不存在或没写全时，不能让推导层把有素材的仓当成空仓",
+      "evidence": [
+        "代码里写的 res://assets/(sprites|backgrounds)/*.png",
+        "asset-manifest.json 里登记且文件在盘"
+      ],
+      "never": [
+        "只在磁盘上躺着、没人引用的图不认领",
+        "含 %s/%d/{}/$ 的拼接路径不认领"
+      ],
+      "effect": "只登记不重烧（文件在盘即 already_on_disk）；缺失的会在 warnings 里点名"
     }
   }
 }

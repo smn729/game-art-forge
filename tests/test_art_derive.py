@@ -843,6 +843,52 @@ def t27_derived_background(tmp):
           str(brief2["assets"]["declared_by_kind"]))
 
 
+def t28_adopted_assets(tmp):
+    """代码引用 / 清单登记里的素材要进声明，光磁盘有文件不算"""
+    root = make_game(os.path.join(tmp, "t28"), game_json={"id": "t28", "godot": "4.4.1"},
+                     sprites=["assets/sprites/card-a.png", "assets/sprites/dead.png"],
+                     project_text=PROJECT_PORTRAIT)
+    os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+    io.open(os.path.join(root, "scripts", "main.gd"), "w", encoding="utf-8").write(
+        'const CARD = preload("res://assets/sprites/card-a.png")\n'
+        'const GHOST = preload("res://assets/sprites/ghost.png")\n'
+        'var bg := load("res://assets/backgrounds/hall.png")\n')
+    brief = art_derive.derive(root)
+    adopted = {a["id"]: a for a in brief["assets"]["adopted"]}
+    check("代码引用的卡牌被登记", "card-a" in adopted and adopted["card-a"]["on_disk"], str(adopted.keys()))
+    check("代码引用的缺失图也登记", "ghost" in adopted and not adopted["ghost"]["on_disk"],
+          str(adopted.get("ghost")))
+    check("代码引用的背景记为 background", adopted.get("hall", {}).get("kind") == "background",
+          str(adopted.get("hall")))
+    check("磁盘上有但没人引用的不登记", "dead" not in adopted, str(adopted.keys()))
+
+    # 清单登记过的也算数（bg-main 这种不是代码引用、但有 manifest 记录）
+    json.dump({"assets": [{"id": "bg-main", "path": "backgrounds/bg-main.png"},
+                          {"id": "ghost2", "path": "sprites/ghost2.png"}]},
+              io.open(os.path.join(root, "assets", "asset-manifest.json"), "w", encoding="utf-8"))
+    brief2 = art_derive.derive(root)
+    ids2 = {a["id"] for a in brief2["assets"]["adopted"]}
+    check("清单登记的文件被登记", "bg-main" not in ids2, str(sorted(ids2)))
+    check("清单登记但文件缺失的不算", "ghost2" not in ids2, str(sorted(ids2)))
+
+
+def t29_asset_gaps(tmp):
+    """缺口口径：只有背景的游戏不许被误报成缺 sprite"""
+    import art_review as rv
+    check("只有背景不报 sprite 缺口",
+          rv.asset_gaps({"backgrounds": 1, "sprites": 0, "declared": 1},
+                        {"background": ["bg-main"]}) == [])
+    check("声明了 sprite 且磁盘为 0 要报",
+          rv.asset_gaps({"backgrounds": 1, "sprites": 0, "declared": 2},
+                        {"background": ["bg-main"], "sprite": ["a"]}) == ["声明了 sprites 但磁盘为 0"])
+    check("没有背景要报无背景",
+          rv.asset_gaps({"backgrounds": 0, "sprites": 3, "declared": 3},
+                        {"sprite": ["a"]}) == ["无背景贴图"])
+    check("两样都缺就两条",
+          len(rv.asset_gaps({"backgrounds": 0, "sprites": 0, "declared": 1},
+                            {"sprite": ["a"]})) == 2)
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -851,7 +897,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps):
             fn(tmp)
             print()
     if FAILS:
@@ -859,7 +905,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（27 组全部通过）")
+    print("RESULT: PASS（29 组全部通过）")
     return 0
 
 
