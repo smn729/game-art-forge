@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.23.0",
+  "version": "1.23.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -228,6 +228,12 @@
       "wrong_file": "先查 pack_manifest 里登记的 sheet，避免把遗留静图当实际素材（probe-ld 的 runner.png 59px 是遗留，游戏吃 runner-sheet.png 每帧 384）",
       "tolerance": "UNDERSIZE_MAX_ZOOM = 1.5",
       "effect": "写进 gaps，不单独判死（afterlight 是 skeleton，本来就 unverified）"
+    },
+    "skeleton_scope": {
+      "why": "skeleton 游戏的美术侧已齐（素材/主题/接线/界面场景全在），缺的只是玩法逻辑；不该把它们当成美术返工对象",
+      "measured": "afterlight-survival 场景 2 / mota-preview 3 / zombie-siege 3；三者 theme.tres 有、接线有、undersized 0、art_forge all PASS_WITH_WARN",
+      "status": "unverified（只记「截图回归未验（stage=skeleton，玩法未实现）」一条缺口）",
+      "not_a_defect": "生成的 scenes/ui/*.tscn 不被 art_derive 当输入（.art-forge-generated 标记），所以 brief.screens=0 是设计如此，不是漏读"
     }
   },
   "derive": {

@@ -1573,6 +1573,41 @@ def t48_game_meta_to_brief(tmp):
               os.path.join(tmp, "t48b"), exist_ok=True) is None else {}).get("game", {})
           .get("genre") is None, "")
 
+def t49_skeleton_ui_complete(tmp):
+    """skeleton 游戏的美术侧应该判「齐」——缺的只是玩法，不是美术。"""
+    print("T49 skeleton 的美术侧完整性")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t49")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "ui"))
+    os.makedirs(os.path.join(root, "assets", "fonts"))
+    os.makedirs(os.path.join(root, "scenes", "ui"))
+    open(os.path.join(root, "assets", "fonts", "NotoSansSC-Regular.otf"), "wb").close()
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t49","name":"骨架游戏","stage":"skeleton"}')
+    for rel, text in (
+        ("design/art-brief.json",
+         '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}'),
+        ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+        ("ui/theme.tres", '[gd_resource type="Theme"]\n'),
+        ("scenes/ui/main.tscn", '[gd_scene format=3]\n[node name="Main" type="Control"]\n'),
+    ):
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    with open(os.path.join(root, "project.godot"), "w", encoding="utf-8") as fh:
+        fh.write('[gui]\ntheme/custom="res://ui/theme.tres"\n')
+
+    got = rv.measure(root, theme_probe=lambda d: (0, ""),
+                     wire_probe=lambda d: {"wired": True})
+    check("骨架游戏不因缺玩法被判美术缺口",
+          all("玩法" not in g for g in got["gaps"] if "截图回归" not in g),
+          str(got["gaps"]))
+    check("只记截图未验", len([g for g in got["gaps"] if "截图回归" in g]) == 1,
+          str(got["gaps"]))
+    check("美术三件齐就不报缺件",
+          not any(g.startswith("缺 ") for g in got["gaps"]), str(got["gaps"]))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1581,7 +1616,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete):
             fn(tmp)
             print()
     if FAILS:
@@ -1589,7 +1624,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（48 组全部通过）")
+    print("RESULT: PASS（49 组全部通过）")
     return 0
 
 
