@@ -1384,6 +1384,60 @@ def t43_blueprint_longest(tmp):
     got2 = ad._blueprint_visuals(root)
     check("顺序无关，仍取长的", got2.get("hero") == "末日废土青年，深色夹克与背包，手持撬棍", str(got2))
 
+def t44_font_audio_ready(tmp):
+    """字体/音频按「类型级就绪」判断：id 与文件名对不上也不该报缺失。"""
+    print("T44 字体音频类型级就绪")
+    import art_assets as aa
+    import art_derive as ad
+
+    root = os.path.join(tmp, "t44")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "assets", "fonts"))
+    os.makedirs(os.path.join(root, "assets", "audio"))
+    open(os.path.join(root, "assets", "fonts", "NotoSansSC-Regular.otf"), "wb").close()
+    open(os.path.join(root, "assets", "audio", "bgm-main.mp3"), "wb").close()
+
+    with open(os.path.join(root, "assets", "asset-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"schema_version": 1, "style": {"name": "扁平"},
+                             "assets": {
+                                 "cjk-font": {"type": "font"},
+                                 "bgm-main": {"type": "audio"},
+                                 "sfx-hit": {"type": "sfx"},
+                                 "hero": {"type": "sprite", "display_size": [64, 64]},
+                             }}, ensure_ascii=False))
+
+    brief = ad.derive(root)
+    on_disk = (brief.get("assets") or {}).get("on_disk") or {}
+    check("扫到了字体目录", len(on_disk.get("fonts") or []) == 1, str(on_disk.get("fonts")))
+    check("扫到了音频目录", len(on_disk.get("audio") or []) == 1, str(on_disk.get("audio")))
+    ready = (brief.get("assets") or {}).get("type_ready") or {}
+    check("字体类型就绪", ready.get("font") is True, str(ready))
+    check("音频类型就绪", ready.get("audio") is True, str(ready))
+
+    forge, diag = aa.build_forge_brief(brief, root)
+    already = set(diag["already_on_disk"])
+    check("cjk-font 不算待补", "cjk-font" in already, str(already))
+    check("bgm-main 不算待补", "bgm-main" in already, str(already))
+    check("sfx-hit 也不算待补", "sfx-hit" in already, str(already))
+    ids = [a["id"] for a in forge["assets"]]
+    check("真缺的图进 brief", "hero" in ids, str(ids))
+    check("字体音频不进 brief",
+          not ({"cjk-font", "bgm-main", "sfx-hit"} & set(ids)), str(ids))
+    check("推导的背景照常补", "bg-main" in ids, str(ids))
+
+    # 盘上什么都没有时，不能假装就绪
+    bare = os.path.join(tmp, "t44b")
+    os.makedirs(os.path.join(bare, "design"))
+    with open(os.path.join(bare, "assets", "asset-spec.json"), "w", encoding="utf-8") if False else open(os.devnull, "w") as _fh:
+        pass
+    os.makedirs(os.path.join(bare, "assets"))
+    with open(os.path.join(bare, "assets", "asset-spec.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"schema_version": 1, "style": {"name": "扁平"},
+                             "assets": {"cjk-font": {"type": "font"}}}, ensure_ascii=False))
+    bare_brief = ad.derive(bare)
+    bare_ready = (bare_brief.get("assets") or {}).get("type_ready") or {}
+    check("没字体时不算就绪", bare_ready.get("font") is False, str(bare_ready))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1392,7 +1446,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready):
             fn(tmp)
             print()
     if FAILS:
@@ -1400,7 +1454,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（43 组全部通过）")
+    print("RESULT: PASS（44 组全部通过）")
     return 0
 
 

@@ -99,7 +99,16 @@ SPRITE_DIRS = (os.path.join("assets", "sprites"),
                os.path.join("assets", "items"))
 BG_DIRS = (os.path.join("assets", "backgrounds"), os.path.join("assets", "bg"))
 UI_DIRS = (os.path.join("assets", "ui"),)
+# 字体与音频也要扫：spec 里 `type: font / sfx / bgm` 的条目同样需要
+# 「磁盘上有没有」这个事实，否则会被误判成缺失。
+# 2026-12-08 实测：merge-watermelon 报「磁盘缺 cjk-font, bgm-main」，
+# 而 assets/fonts/NotoSansSC-Regular.otf 与 assets/audio/bgm-main.mp3 都在。
+FONT_DIRS = (os.path.join("assets", "fonts"), os.path.join("assets", "misc"))
+AUDIO_DIRS = (os.path.join("assets", "audio"), os.path.join("assets", "sfx"),
+              os.path.join("assets", "music"))
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+FONT_SUFFIXES = (".otf", ".ttf", ".woff", ".woff2")
+AUDIO_SUFFIXES = (".mp3", ".ogg", ".wav", ".flac")
 
 
 # --- 读取 ------------------------------------------------------------------
@@ -112,6 +121,22 @@ def _read_json(game_dir: str, rel: str):
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
+
+
+def _list_files(game_dir: str, dirs, suffixes) -> list:
+    """列出目录下指定后缀的文件（相对路径）。字体/音频用它，别复用图片那个。"""
+    found = []
+    for rel in dirs:
+        root = os.path.join(game_dir, rel)
+        if not os.path.isdir(root):
+            continue
+        for name in sorted(os.listdir(root)):
+            if name.startswith("."):
+                continue
+            if os.path.splitext(name)[1].lower() not in suffixes:
+                continue
+            found.append(os.path.join(rel, name).replace(os.sep, "/"))
+    return found
 
 
 def _list_images(game_dir: str, dirs) -> list:
@@ -799,6 +824,8 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
     sprite_files = _list_images(game_dir, SPRITE_DIRS)
     bg_files = _list_images(game_dir, BG_DIRS)
     ui_files = _list_images(game_dir, UI_DIRS)
+    font_files = _list_files(game_dir, FONT_DIRS, FONT_SUFFIXES)
+    audio_files = _list_files(game_dir, AUDIO_DIRS, AUDIO_SUFFIXES)
 
     declared = sorted(spec_assets)
     by_type = {}
@@ -837,10 +864,20 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
         if row:
             spec_meta[str(key)] = row
 
+    # 字体/音频这类「一两个文件代表整类」的资产，id 与文件名常常对不上
+    # （merge-watermelon 的 spec 写 `cjk-font`，磁盘是 `NotoSansSC-Regular.otf`）。
+    # 对它们用「类型级就绪」判断：只要该类型有文件在盘上，就不算缺。
+    type_ready = {
+        "font": bool(font_files),
+        "audio": bool(audio_files),
+    }
+
     return {
         "declared": merged,
+        "type_ready": type_ready,
         "declared_by_kind": {k: sorted(set(v)) for k, v in sorted(by_type.items())},
-        "on_disk": {"sprites": sprite_files, "backgrounds": bg_files, "ui": ui_files},
+        "on_disk": {"sprites": sprite_files, "backgrounds": bg_files, "ui": ui_files,
+                    "fonts": font_files, "audio": audio_files},
         "spec_entries": spec_meta,
         "adopted": adopted,
         "counts": {"declared": len(merged), "sprites": len(sprite_files),

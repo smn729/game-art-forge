@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.17.0",
+  "version": "1.19.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -261,6 +261,36 @@
         "note",
         "desc"
       ]
+    },
+    "on_disk_dirs": {
+      "why": "只扫 sprites/backgrounds/ui 会把字体与音频误判成缺失（merge-watermelon 报「磁盘缺 cjk-font, bgm-main」，两个文件都在）",
+      "dirs": {
+        "sprites": [
+          "assets/sprites",
+          "assets/characters",
+          "assets/items"
+        ],
+        "backgrounds": [
+          "assets/backgrounds",
+          "assets/bg"
+        ],
+        "ui": [
+          "assets/ui"
+        ],
+        "fonts": [
+          "assets/fonts",
+          "assets/misc"
+        ],
+        "audio": [
+          "assets/audio",
+          "assets/sfx",
+          "assets/music"
+        ]
+      }
+    },
+    "type_ready": {
+      "why": "字体/音频是一两个文件代表整类，id 与文件名常常对不上（spec 写 cjk-font，磁盘是 NotoSansSC-Regular.otf）",
+      "rule": "该类型只要有文件在盘上就算就绪，不追 id 与文件名的对应"
     }
   },
   "assets_stage": {

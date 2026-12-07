@@ -241,6 +241,23 @@ wide establishing shot`）一次就对了。
 
 真未知类型（如 `quantum-hologram`）仍然进 `skipped_kind`，这是要人补 `KIND_MAP` 的信号。
 
+### 2.9.3 字体与音频按「类型级就绪」判断
+
+`on_disk` 只扫 `sprites / backgrounds / ui` 会把字体与音频误判成缺失——
+merge-watermelon 报「磁盘缺 cjk-font, bgm-main」，而 `assets/fonts/NotoSansSC-Regular.otf`
+与 `assets/audio/bgm-main.mp3` 都在。现在扫五类：
+
+| 类别 | 目录 | 后缀 |
+|---|---|---|
+| sprites | `assets/sprites` `assets/characters` `assets/items` | png/jpg/jpeg/webp/svg |
+| backgrounds | `assets/backgrounds` `assets/bg` | 同上 |
+| ui | `assets/ui` | 同上 |
+| fonts | `assets/fonts` `assets/misc` | otf/ttf/woff/woff2 |
+| audio | `assets/audio` `assets/sfx` `assets/music` | mp3/ogg/wav/flac |
+
+字体与音频是「一两个文件代表整类」，id 与文件名常常对不上（spec 写 `cjk-font`，
+磁盘是 `NotoSansSC-Regular.otf`）。所以对它们用**类型级就绪**：该类型只要有文件在盘上就算就绪。
+
 ### 2.10 已有素材要认领，别当成空仓
 
 `asset-spec.json` 缺失或不完整时，推导层不会假装这个游戏没有美术。它按**证据**认领：

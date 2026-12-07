@@ -200,8 +200,9 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
     ref_w, ref_h = int(ref[0]), int(ref[1])
     declared_by_kind = (brief.get("assets") or {}).get("declared_by_kind") or {}
     on_disk = (brief.get("assets") or {}).get("on_disk") or {}
+    type_ready = (brief.get("assets") or {}).get("type_ready") or {}
     disk_all = set()
-    for key in ("sprites", "backgrounds", "ui"):
+    for key in ("sprites", "backgrounds", "ui", "fonts", "audio"):
         for rel in on_disk.get(key) or []:
             disk_all.add(os.path.basename(rel).split(".")[0])
 
@@ -230,7 +231,13 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
                     diagnostics["already_on_disk"].append(asset_id)
                     continue
             if kind is None:
-                if str(kind_key).lower() in NOT_IMAGE_KINDS:
+                kind_lower = str(kind_key).lower()
+                if kind_lower in NOT_IMAGE_KINDS:
+                    # 字体/音频：整类有文件在盘上就算就绪，不追 id 与文件名的对应
+                    group = "font" if kind_lower in ("font",) else "audio"
+                    if type_ready.get(group):
+                        diagnostics["already_on_disk"].append(asset_id)
+                        continue
                     # 音频/字体：合法声明，但不是本流水线的产物。
                     # 混进 skipped_kind 会让人以为「翻译失败」，其实是不该派。
                     diagnostics.setdefault("not_image", []).append(
