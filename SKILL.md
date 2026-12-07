@@ -260,18 +260,32 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 - **素材生成需显式 `--dispatch`**，且需要人工补 `desc`；自动 desc 只够过校验。
 - **不生成贴图 UI**：默认 `backend=procedural`（StyleBoxFlat），零九宫格拉伸风险。
   切 `texture` 需要 `game-asset-forge` 扩一个 UI 组件类 kind——**尚未实现**。
-- **不生成 `.tscn` 界面**：当前只产出规格与主题；界面结构表达（JSON schema vs 直接生成场景）
-  是下一轮议题。
+- **界面结构只到「结构」这一层**：产出 `ui-screens.json` + `scenes/ui/*.tscn`
+  （main/hud/pause/gameover 四类，按源码证据建）。不做完整界面编排——按钮点了要调什么、
+  界面之间怎么切换，那属于游戏逻辑，本层不接管，也不该猜。
+- **接进游戏要跑 `wire`**：不设 `project.godot` 的 `gui/theme/custom`，主题就是死文件。
+  接线后所有 Control 都吃 `default_font`/`default_font_size`，**布局可能被顶破**，
+  必须跑一次截图回归才算验完。
 - **不做像素级水印擦除**：只做 PNG 元数据块剥离（`tEXt`/`iTXt`/`zTXt`/`eXIf`），
   与 `game-asset-forge` 最后一环一致。
-- **需要 Godot 4.4.1 或 4.6.3**。同一时刻机器上只能跑一个 Godot（`vendor/godot_lock.py`），
-  锁被占用时本层退避重试 8 次 × 5 秒，仍占用才报 ENV_GAP。
+- **需要 Godot**。`vendor/engine_version.py` 的 `SUPPORTED` 是 `4.4.1` / `4.6.3`；
+  本层本身能在更新的引擎上跑（实测 4.7.2 下 `derive/spec/theme/fit/screen/gate` 全绿），
+  但**宿主游戏的 `just build` 会先做版本断言**——引擎版本不在它的白名单里就拒跑，
+  于是 R19「构建产物不陈旧」必然失败，截图回归也就无从谈起。
+  2026-12-07 实测：本机只装了 4.7.2，`games/_tools/build.py` 只认 4.4.1/4.6.3，
+  所以**任何游戏都还跑不了 build**（与美术改动无关，是环境漂移）。
+  应用美术成果到真实游戏前，先确认这一点。
+- 同一时刻机器上只能跑一个 Godot（`vendor/godot_lock.py`），锁被占用时本层退避重试
+  8 次 × 5 秒，仍占用才报 ENV_GAP。
 
 ## 7. 目录
 
 ```
 scripts/
-  art_forge_cli.py     唯一入口（derive/spec/theme/fit/gate/selfcheck/assets/survey/all）
+  art_forge_cli.py     唯一入口（derive/spec/theme/fit/screen/wire/gate/selfcheck/assets/survey/all）
+  art_screen.py        界面结构：ui-screens.json + scenes/ui/*.tscn + 结构闸门
+  art_wire.py          把主题接进 project.godot（[gui] theme/custom）
+  screen_check_script.gd  Godot 实载 .tscn + 变体注册校验
   art_derive.py        内容 → art-brief（确定性推导）
   art_spec.py          art-brief → ui-spec.json（只增不减）
   art_fit.py           Godot 实测 → 回填几何（闭环、幂等）
