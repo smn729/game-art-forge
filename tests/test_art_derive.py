@@ -1357,6 +1357,33 @@ def t42_resize_and_blueprint(tmp):
     check("重烧仍按声明的尺寸", by_id["small"]["display_size"] == [384, 384],
           str(by_id["small"]["display_size"]))
 
+def t43_blueprint_longest(tmp):
+    """blueprint 同一 id 两条时，保留更长的描述（短的往往是数值表占位）。"""
+    print("T43 blueprint 描述取长")
+    import art_derive as ad
+
+    root = os.path.join(tmp, "t43")
+    os.makedirs(os.path.join(root, "design"))
+    blueprint = {"entities": {
+        "units": [{"id": "hero", "visual": "末日废土青年，深色夹克与背包，手持撬棍"}],
+        "enemies": [{"id": "hero", "visual": "青年（数值表引用）"},
+                    {"id": "zombie", "visual": "灰绿皮肤、双臂前伸"}],
+    }}
+    with open(os.path.join(root, "design", "blueprint.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(blueprint, ensure_ascii=False))
+    got = ad._blueprint_visuals(root)
+    check("长描述胜出", got.get("hero") == "末日废土青年，深色夹克与背包，手持撬棍", str(got))
+    check("另一个 id 也读到", got.get("zombie") == "灰绿皮肤、双臂前伸", str(got))
+
+    # 短的在后面也不该覆盖
+    blueprint2 = {"entities": {"units": [
+        {"id": "hero", "visual": "青年（数值表引用）"},
+        {"id": "hero", "visual": "末日废土青年，深色夹克与背包，手持撬棍"}]}}
+    with open(os.path.join(root, "design", "blueprint.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(blueprint2, ensure_ascii=False))
+    got2 = ad._blueprint_visuals(root)
+    check("顺序无关，仍取长的", got2.get("hero") == "末日废土青年，深色夹克与背包，手持撬棍", str(got2))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1365,7 +1392,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest):
             fn(tmp)
             print()
     if FAILS:
@@ -1373,7 +1400,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（42 组全部通过）")
+    print("RESULT: PASS（43 组全部通过）")
     return 0
 
 
