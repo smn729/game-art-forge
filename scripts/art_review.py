@@ -395,7 +395,11 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
         if visual.get("status") == "pass":
             pass
         else:
-            gaps = [g for g in gaps if not g.startswith("截图回归失败")]
+            # 先把 visual 自己加的那条去掉，换成 skeleton 专用说法 —— 否则
+            # 同一件事会报两遍（实测：GAP 一条 + stage 一条，看着像两个问题）。
+            gaps = [g for g in gaps
+                    if not g.startswith("截图回归失败")
+                    and not g.startswith("截图回归未验")]
             gaps.append("截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）")
             unverified = True
     elif base == "never":
