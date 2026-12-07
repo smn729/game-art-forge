@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -177,6 +177,22 @@
         "含 %s/%d/{}/$ 的拼接路径不认领"
       ],
       "effect": "只登记不重烧（文件在盘即 already_on_disk）；缺失的会在 warnings 里点名"
+    },
+    "spec_entries": {
+      "why": "下游出图必须尊重 spec 声明",
+      "fields": [
+        "type",
+        "display_size",
+        "frame_size",
+        "animation"
+      ]
     }
+  },
+  "assets_stage": {
+    "display_size_priority": [
+      "display_size",
+      "frame_size",
+      "按参考分辨率推算"
+    ]
   }
 }

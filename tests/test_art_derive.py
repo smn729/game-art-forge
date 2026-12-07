@@ -889,6 +889,33 @@ def t29_asset_gaps(tmp):
                             {"sprite": ["a"]})) == 2)
 
 
+def t30_display_size(tmp):
+    """下游出图必须尊重 spec 声明的尺寸"""
+    import art_assets as aa
+    check("display_size 优先于高度比",
+          aa._display_size("static", {"display_size": [384, 384]}, 360, 640) == [384, 384])
+    check("没有 display_size 用 frame_size",
+          aa._display_size("sprite_sheet", {"frame_size": [128, 96]}, 360, 640) == [128, 96])
+    check("都没有才按高度比推",
+          aa._display_size("static", {}, 1280, 720) == [59, 59])
+    check("背景没声明就用参考分辨率",
+          aa._display_size("background", {}, 360, 640) == [360, 640])
+
+    root = make_game(os.path.join(tmp, "t30"), game_json={"id": "t30", "godot": "4.4.1"},
+                     project_text=PROJECT_PORTRAIT)
+    os.makedirs(os.path.join(root, "assets"), exist_ok=True)
+    json.dump({"assets": {"hero": {"type": "static", "display_size": [384, 384]}}},
+              io.open(os.path.join(root, "assets", "asset-spec.json"), "w", encoding="utf-8"))
+    brief = art_derive.derive(root)
+    check("spec 的 display_size 进了 brief",
+          (brief["assets"]["spec_entries"].get("hero") or {}).get("display_size") == [384, 384],
+          str(brief["assets"]["spec_entries"]))
+    forge_brief, _ = aa.build_forge_brief(brief, root)
+    hero = [a for a in forge_brief["assets"] if a["id"] == "hero"]
+    check("出图尺寸按 spec 走", hero and hero[0]["display_size"] == [384, 384],
+          str(hero[0]["display_size"] if hero else None))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -897,7 +924,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size):
             fn(tmp)
             print()
     if FAILS:
@@ -905,7 +932,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（29 组全部通过）")
+    print("RESULT: PASS（30 组全部通过）")
     return 0
 
 

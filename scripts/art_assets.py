@@ -101,13 +101,18 @@ def _auto_kind(entry: dict) -> str:
 
 
 def _display_size(kind: str, entry: dict, ref_w: int, ref_h: int) -> list:
-    """尺寸优先级：spec 明写的 frame_size > 按参考分辨率推 > 兜底 128。"""
-    frame = (entry or {}).get("frame_size")
-    if isinstance(frame, list) and len(frame) == 2:
-        try:
-            return [int(frame[0]), int(frame[1])]
-        except (TypeError, ValueError):
-            pass
+    """尺寸优先级：spec 的 display_size > frame_size > 按参考分辨率推 > 兜底 128。
+
+    display_size 是美术自己声明的成品尺寸，必须尊重：实测 afterlight-survival 的 spec
+    写的是 [384,384]，下游没读，按高度比算成 59x59，主体只占 14%~23%。
+    """
+    for field in ("display_size", "frame_size"):
+        frame = (entry or {}).get(field)
+        if isinstance(frame, list) and len(frame) == 2:
+            try:
+                return [int(frame[0]), int(frame[1])]
+            except (TypeError, ValueError):
+                pass
     if kind == "background":
         return [ref_w, ref_h]
     ratio = {"static": SPRITE_HEIGHT_RATIO, "vfx": VFX_HEIGHT_RATIO,
@@ -156,6 +161,7 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
         if isinstance(item, dict) and item.get("id"):
             derived_desc[str(item["id"])] = item.get("desc") or ""
 
+    spec_entries = (brief.get("assets") or {}).get("spec_entries") or {}
     assets = []
     diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": [], "derived": []}
     for kind_key, ids in sorted(declared_by_kind.items()):
@@ -168,8 +174,9 @@ def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
             if kind is None:
                 diagnostics["skipped_kind"].append({"id": asset_id, "type": kind_key})
                 continue
+            spec_entry = spec_entries.get(asset_id) or spec_entries.get(base) or {}
             entry = {"id": asset_id, "kind": kind,
-                     "display_size": _display_size(kind, {}, ref_w, ref_h)}
+                     "display_size": _display_size(kind, spec_entry, ref_w, ref_h)}
             if asset_id in derived_desc or base in derived_desc:
                 diagnostics["derived"].append(asset_id)
             human = (desc_map.get(asset_id) or desc_map.get(base)

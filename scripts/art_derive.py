@@ -783,10 +783,23 @@ def derive_assets(game_dir: str, asset_spec) -> dict:
         by_type.setdefault(item["kind"], []).append(item["id"])
     merged = sorted(set(declared) | {item["id"] for item in adopted})
 
+    # 把 spec 里跟尺寸/动效有关的字段原样带出去：下游要按声明出图，
+    # 不能自己拍脑袋定 59px（2026-12-07 实测：afterlight 的 spec 明写 display_size 384，
+    # 下游没读，生成了 59x59，主体只占 14%~23%）。
+    spec_meta = {}
+    for key, entry in sorted(spec_assets.items()):
+        row = {}
+        for field in ("type", "display_size", "frame_size", "animation"):
+            if isinstance(entry, dict) and field in entry:
+                row[field] = entry[field]
+        if row:
+            spec_meta[str(key)] = row
+
     return {
         "declared": merged,
         "declared_by_kind": {k: sorted(set(v)) for k, v in sorted(by_type.items())},
         "on_disk": {"sprites": sprite_files, "backgrounds": bg_files, "ui": ui_files},
+        "spec_entries": spec_meta,
         "adopted": adopted,
         "counts": {"declared": len(merged), "sprites": len(sprite_files),
                    "backgrounds": len(bg_files), "ui": len(ui_files),

@@ -238,6 +238,13 @@ wide establishing shot`）一次就对了。
 但 `asset-spec.json` 不存在 → 改之前推导层报「一件都没声明」，明明有素材却像空仓。
 改之后 `declared` 从 0 变成 5，且没有触发任何重烧。
 
+### 2.11 出图尺寸按 spec 走
+
+`asset-spec.json` 里写了 `display_size`（或 `frame_size`）的，出图就按它来；没写才按参考分辨率推。
+2026-12-07 实测：afterlight-survival 的 spec 明写 `[384,384]`，下游没读，按高度比算成 59×59，
+成品主体只占 14%~23%，`assets.py review` 连报 6 条「主体太小」。
+现在优先级：`display_size` > `frame_size` > 参考分辨率推算。
+
 ## 3. 统御 game-asset-forge 的契约
 
 `assets` 阶段用**子进程**调 `~/.agents/skills/game-asset-forge/scripts/forge_cli.py`，
