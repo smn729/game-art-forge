@@ -71,16 +71,17 @@ FORGE_CLI_CANDIDATES = (
 
 # --- 子进程工具 ------------------------------------------------------------
 
-def _run_once(script: str, args) -> tuple:
-    cmd = [PY, os.path.join(HERE, script)] + list(args)
+def _run_once(script: str, args, vendor: bool = False) -> tuple:
+    base = VENDOR if vendor else HERE
+    cmd = [PY, os.path.join(base, script)] + list(args)
     proc = subprocess.run(cmd, capture_output=True, text=True)
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
-def _run(script: str, args) -> tuple:
+def _run(script: str, args, vendor: bool = False) -> tuple:
     """跑同目录脚本；命中 Godot 单实例锁时退避重试，不把别人的锁当成我们的失败。"""
     import time
-    rc, out = _run_once(script, args)
+    rc, out = _run_once(script, args, vendor=vendor)
     if rc != EXIT_ENV_GAP or "单实例锁被占用" not in out:
         return rc, out
     for attempt in range(LOCK_RETRIES):
@@ -151,7 +152,20 @@ def stage_texture(game_dir: str, write: bool) -> int:
     args = ["--game-dir", game_dir] + (["--write"] if write else [])
     rc, out = _run("ui_texture.py", args)
     _echo("texture", rc, out)
-    return rc
+    if rc != EXIT_PASS or not write:
+        return rc
+    # 新贴图必须先被 Godot 导入（生成 .import），否则 theme 阶段会以
+    # 「资源未导入」整批 HARD —— 实测 dodge-runner 一次报 26 条。
+    # 首轮常报「1 个 .import 已陈旧」（刚写入的图还没被扫到），重试一次即可；
+    # 仍陈旧也只当提示 —— 真正的判据是 theme 阶段能否读到 .import。
+    import_rc, import_out = _run("godot_import.py", ["--game-dir", game_dir], vendor=True)
+    if import_rc != EXIT_PASS:
+        import_rc, import_out = _run("godot_import.py", ["--game-dir", game_dir], vendor=True)
+    _echo("texture(import)", import_rc, import_out)
+    if import_rc == EXIT_STALE:
+        print("  texture: 导入报了陈旧（重试后仍在），交给 theme 阶段判定")
+        return rc
+    return _worst(rc, import_rc)
 
 
 def stage_theme(game_dir: str, check_only: bool) -> int:

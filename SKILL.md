@@ -258,10 +258,12 @@ python3 scripts/art_forge_cli.py all --game-dir <游戏> --write --textured
 → `ui_texture` 逐状态确定性渲染九宫格 PNG → `ui_theme_build` 写 `StyleBoxTexture`
 → `ui_gate` 验切边/四角 alpha → `ui_audit` **U11** 验运行时真是 `StyleBoxTexture` 且纹理已加载。
 
-三条实测教训：
+四条实测教训：
 1. `state_artifacts` 的状态必须按 kind 过滤——给 progress 塞 `pressed`/`read_only` 会被校验器判 HARD（32 条）。
 2. `nine_slice` 只能由 `ui_spec` 算，因为只有它同时知道圆角与描边；`art_spec` 只写 `true`（自动）。
 3. 静态闸门看不出「贴图退化成 Flat」，故加 U11 运行时校验；负对照：计划 textured + 主题 procedural → 7 条 U11。
+4. 新贴图必须先被 Godot 导入（生成 `.import`），`texture` 阶段落盘后自动跑一遍 `godot_import.py`；
+   漏了这步 `theme` 会以「资源未导入」整批 HARD（dodge-runner 一次报 26 条）。
 
 不做：label / separator 的贴图（label 的贴图就是字，separator 是一条线）。AI 生成的 UI 贴图源
 （`texture_source: forge`）尚未接，需 game-asset-forge 先扩 `ui_component` kind。
