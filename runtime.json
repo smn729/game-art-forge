@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -110,5 +110,12 @@
     "variation_prefix": "Ui",
     "variation_naming": "Ui + ui_theme_build.pascal_id(component_id)（单一真源，禁止各写一份）",
     "gate": "S1 界面非空 / S2 根与节点类型 / S3 组件与变体已注册 / S4 可点高>=min_target_px；另加 Godot 实载 + Theme.get_type_variation_base 校验，bad_variants 非空即 HARD"
+  },
+  "wire": {
+    "project_file": "project.godot",
+    "section": "gui",
+    "key": "theme/custom",
+    "value": "res://ui/theme.tres",
+    "note": "只改这一行，其余字节原样保留；幂等。设了项目主题后所有 Control 都吃 default_font/default_font_size，必须跑截图回归。"
   }
 }

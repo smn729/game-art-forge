@@ -162,6 +162,12 @@ def stage_fit(game_dir: str, write: bool) -> int:
     return rc
 
 
+def stage_wire(game_dir: str, write: bool) -> int:
+    rc, out = _run("art_wire.py", ["--game-dir", game_dir] + (["--write"] if write else []))
+    _echo("wire", rc, out)
+    return rc
+
+
 def stage_screen(game_dir: str, write: bool, gate: bool) -> int:
     args = ["--game-dir", game_dir]
     if write:
@@ -312,7 +318,7 @@ def stage_survey(games_dir: str) -> int:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="游戏美术总控（game-art-forge）")
     parser.add_argument("stage", choices=("derive", "spec", "theme", "gate", "selfcheck",
-                                          "fit", "screen", "assets", "all", "survey"))
+                                          "fit", "screen", "wire", "assets", "all", "survey"))
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--games-dir")
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
@@ -343,6 +349,8 @@ def main(argv: list[str]) -> int:
         return stage_gate(game_dir)
     if args.stage == "selfcheck":
         return stage_selfcheck(game_dir)
+    if args.stage == "wire":
+        return stage_wire(game_dir, args.write)
     if args.stage == "screen":
         return stage_screen(game_dir, args.write, args.with_gate)
     if args.stage == "fit":
@@ -390,6 +398,7 @@ def main(argv: list[str]) -> int:
             if not remaining:
                 break
     codes.append(stage_screen(game_dir, args.write, gate=args.write))
+    codes.append(stage_wire(game_dir, args.write))
     codes.append(stage_selfcheck(game_dir))
     codes.append(stage_gate(game_dir))
     worst = _worst(*codes)

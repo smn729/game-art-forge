@@ -31,6 +31,7 @@ import art_fit           # noqa: E402
 import art_assets        # noqa: E402
 import art_review        # noqa: E402
 import art_screen        # noqa: E402
+import art_wire          # noqa: E402
 import art_spec          # noqa: E402
 
 FAILS = []
@@ -557,6 +558,51 @@ def t21_screen_gate(tmp: str) -> None:
           [s["id"] for s in doc2["screens"]] == [s["id"] for s in doc["screens"]])
 
 
+def t22_wire(tmp: str) -> None:
+    print("T22 接线：project.godot 里挂主题，幂等且只动一行")
+    root = os.path.join(tmp, "t22")
+    make_game(root, project_text='[application]\nconfig/name="t22"\n\n'
+                                '[display]\nwindow/size/viewport_width=360\n')
+    os.makedirs(os.path.join(root, "ui"), exist_ok=True)
+    io.open(os.path.join(root, "ui", "theme.tres"), "w", encoding="utf-8").write("[gd_resource]\n")
+
+    before = io.open(os.path.join(root, "project.godot"), encoding="utf-8").read()
+    rep = art_wire.apply_project_theme(root, write=True)
+    after = io.open(os.path.join(root, "project.godot"), encoding="utf-8").read()
+    check("写了 [gui] 段", "[gui]" in after)
+    check("主题路径写对", 'theme/custom="res://ui/theme.tres"' in after)
+    check("标记为已变更", rep["changed"] is True)
+    check("原有段落一字不动",
+          "[application]\nconfig/name=\"t22\"" in after and "[display]" in after)
+    check("只多出 3 行", len(after.split("\n")) - len(before.split("\n")) == 3,
+          "%d → %d" % (len(before.split("\n")), len(after.split("\n"))))
+
+    rep2 = art_wire.apply_project_theme(root, write=True)
+    after2 = io.open(os.path.join(root, "project.godot"), encoding="utf-8").read()
+    check("二次跑无变化", rep2["changed"] is False and after2 == after)
+
+    state = art_wire.check_wired(root)
+    check("check_wired 认出已接线", state["wired"] and state["theme_exists"])
+
+    # 已有 [gui] 段但没有 theme/custom：插到段首
+    root2 = os.path.join(tmp, "t22b")
+    make_game(root2, project_text='[application]\nconfig/name="b"\n\n[gui]\ntimers/tooltip=0.5\n')
+    os.makedirs(os.path.join(root2, "ui"), exist_ok=True)
+    io.open(os.path.join(root2, "ui", "theme.tres"), "w", encoding="utf-8").write("[gd_resource]\n")
+    art_wire.apply_project_theme(root2, write=True)
+    text = io.open(os.path.join(root2, "project.godot"), encoding="utf-8").read()
+    check("插进已有 [gui] 段", 'theme/custom="res://ui/theme.tres"' in text)
+    check("原有 gui 键保留", "timers/tooltip=0.5" in text)
+    check("段只出现一次", text.count("[gui]") == 1)
+
+    # 主题文件缺失时要报错退出
+    root3 = os.path.join(tmp, "t22c")
+    make_game(root3, project_text='[application]\nconfig/name="c"\n')
+    art_wire.apply_project_theme(root3, write=True)
+    check("没有 theme.tres 时 check_wired 报 False",
+          art_wire.check_wired(root3)["theme_exists"] is False)
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -564,7 +610,7 @@ def main() -> int:
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
-                   t19_screens, t20_tscn, t21_screen_gate):
+                   t19_screens, t20_tscn, t21_screen_gate, t22_wire):
             fn(tmp)
             print()
     if FAILS:
@@ -572,7 +618,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（21 组全部通过）")
+    print("RESULT: PASS（22 组全部通过）")
     return 0
 
 

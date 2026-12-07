@@ -14,6 +14,7 @@ game-art-forge（本项目）
   ├─ theme    ui-spec   ──→ ui/theme.tres               Godot 主题（字节确定）
   ├─ fit      Godot 实测 → design/ui-spec.json          按实际文本宽度回填几何（闭环）
   ├─ screen   ui-plan  ──→ design/ui-screens.json + scenes/ui/*.tscn   界面结构
+  ├─ wire     theme     ──→ project.godot [gui] theme/custom          接进游戏
   ├─ gate     贴图 + 实测 → rc 0/10/30/40               静态门 + 运行时门
   ├─ assets   art-brief ──→ forge brief ──→ 校验 ──→（显式 --dispatch）烧图
   └─ review   多游戏批量 ──→ 每轮挑一个量缺口、自动补齐、记账   （长期复查任务）
@@ -54,6 +55,7 @@ python3 $SK/scripts/art_forge_cli.py fit       --game-dir . --write
 python3 $SK/scripts/art_forge_cli.py selfcheck --game-dir .   # 无 Godot 也能跑
 python3 $SK/scripts/art_forge_cli.py screen    --game-dir . --write           # 推导界面 + 生成 .tscn
 python3 $SK/scripts/art_forge_cli.py screen    --game-dir . --write --with-gate   # 再让 Godot 真加载
+python3 $SK/scripts/art_forge_cli.py wire      --game-dir . --write           # 接进 project.godot
 python3 $SK/scripts/art_forge_cli.py gate      --game-dir .
 
 # 批量看缺口
@@ -143,6 +145,37 @@ JSON 是 source of truth，`.tscn` 由它确定性生成——同一个 JSON 必
 | S2 | 根节点 ∈ {Control, CanvasLayer}；节点类型在 Godot Control 白名单内 |
 | S3 | 引用的组件必须在 plan 里存在，其变体名必须在 plan 注册 |
 | S4 | 可交互节点高度 ≥ `min_target_px`（触控可用性，工程事实） |
+
+
+## 2.7 接进游戏（`art_wire.py`）
+
+**为什么必须有这一步**：实测 games 仓 14 个目标**没有一个**在 `project.godot` 设过
+`gui/theme/custom`。不接这一步，`theme.tres` 就是一堆没人引用的死文件，对画面零影响。
+
+`art_wire.py` 只在 `project.godot` 的 `[gui]` 段写一行：
+
+```ini
+[gui]
+theme/custom="res://ui/theme.tres"
+```
+
+**只动这一行**——先读全文、按 `[section]` 切块、只改目标键，其余字节原样保留。
+这样 git diff 里永远只有那一行，不会把 Godot 自己重排过的整份文件差异带进来。幂等：
+第二次跑 `changed=False`，文件一个字节都不动。
+
+接线生效的实测证据（zombie-nightwatch 360×640 副本，`--headless --script theme_probe.gd`）：
+
+| | 未接线 | 已接线 |
+|---|---|---|
+| `ThemeDB.get_project_theme()` | null | 有 |
+| 裸 `Label.new()` 的 font_size | 16 | 21（按 360/1080 缩放后的 body） |
+| `UiButtonPrimary` normal 底色 | — | `#ffc93c`（= accent 令牌） |
+| `UiLabelTitle` font_color | — | `#ffffff`（= text 令牌） |
+
+**注意影响面**：设了项目主题后，游戏里**所有** Control 都会吃到
+`default_font`（NotoSansSC）与 `default_font_size`，字号可能比引擎默认 16 大。
+这是有意的统一，但也意味着**必须跑一次截图回归**才能判断布局有没有被顶破。
+无视觉能力时把截图路径交给人工确认，不要自称已目视通过。
 
 ## 3. 统御 game-asset-forge 的契约
 
