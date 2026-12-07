@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""art_forge_cli.py —— 游戏美术总控（game-art-forge 的唯一入口）。
+
+职责：从游戏内容推导美术方向，落成 UI 规格与主题，跑工程闸门；需要生成素材时统御
+`game-asset-forge`（子进程 CLI，退出码契约见下）。
+
+阶段（每个都能单独跑，也可 --all 串起来）：
+  derive   游戏主题/内容            → design/art-brief.json
+  spec     art-brief               → design/ui-spec.json（+ assets/ui/ui-plan.json）
+  theme    ui-plan.json            → ui/theme.tres + ui/theme.manifest.json
+  gate     theme + 贴图            → 静态门(ui_gate) + Godot 实测(ui_audit)
+  selfcheck derive 结果的可读性自检  → 不依赖 Godot 的令牌/几何快检
+  survey   批量扫描多个游戏          → 每个游戏的美术缺口表
+
+统御 game-asset-forge 的退出码契约（不重试、不掩盖）：
+  0  COMPLETED        采纳产物，进下游
+  10 WAITING_REVIEW   挂起为 AWAITING_HUMAN，打印审图页路径，**不重试**
+  11 NEEDS_HUMAN_FIX  同上，附问题清单
+  12 RUNNING_IN_BG    轮询 status，**不重复派发**
+  13 自己续跑          继续轮询
+  20 输入非法          本层参数错误，不改素材状态
+  30 ComfyUI 不可达    环境问题，不改素材状态
+  31 运行时错          记录并上报
+
+退出码（本层）：
+  0 PASS / 1 计划过期 / 10 PASS_WITH_WARN / 20 输入错误 / 30 HARD_FAIL / 40 环境缺口
+
+用法：
+  python3 art_forge_cli.py derive --game-dir .
+  python3 art_forge_cli.py spec   --game-dir . --write
+  python3 art_forge_cli.py theme  --game-dir .
+  python3 art_forge_cli.py gate   --game-dir .
+  python3 art_forge_cli.py all    --game-dir . --write
+  python3 art_forge_cli.py survey --games-dir /path/to/games
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+VENDOR = os.path.join(os.path.dirname(TOOLS), "vendor")
+for _p in (TOOLS, VENDOR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+EXIT_PASS = 0
+EXIT_STALE = 1
+EXIT_WARN = 10
+EXIT_INPUT = 20
+EXIT_HARD = 30
+EXIT_ENV_GAP = 40
+
+PY = sys.executable
+HERE = TOOLS
+
+# Godot 是机器级单实例：别的进程（另一个游戏跑测试、或另一个 agent）占着锁时，
+# ui_audit 会返回 ENV_GAP「单实例锁被占用」。这不是我们的失败，重试即可。
+LOCK_RETRIES = 8
+LOCK_BACKOFF_SEC = 5
+
+FORGE_CLI_CANDIDATES = (
+    os.path.expanduser("~/.agents/skills/game-asset-forge/scripts/forge_cli.py"),
+    "/Users/sam/.agents/skills/game-asset-forge/scripts/forge_cli.py",
+)
+
+
+# --- 子进程工具 ------------------------------------------------------------
+
+def _run_once(script: str, args) -> tuple:
+    cmd = [PY, os.path.join(HERE, script)] + list(args)
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def _run(script: str, args) -> tuple:
+    """跑同目录脚本；命中 Godot 单实例锁时退避重试，不把别人的锁当成我们的失败。"""
+    import time
+    rc, out = _run_once(script, args)
+    if rc != EXIT_ENV_GAP or "单实例锁被占用" not in out:
+        return rc, out
+    for attempt in range(LOCK_RETRIES):
+        time.sleep(LOCK_BACKOFF_SEC)
+        rc, out = _run_once(script, args)
+        if rc != EXIT_ENV_GAP or "单实例锁被占用" not in out:
+            print("  (Godot 锁等待 %d 秒后取得)" % ((attempt + 1) * LOCK_BACKOFF_SEC))
+            return rc, out
+    return rc, out + "\n(等待 %d 秒仍被占用)" % (LOCK_RETRIES * LOCK_BACKOFF_SEC)
+
+
+def _echo(label: str, rc: int, output: str) -> None:
+    tail = output.strip().splitlines()
+    print("[%s] rc=%d" % (label, rc))
+    for line in tail[-24:]:
+        print("  " + line)
+
+
+def _worst(*codes) -> int:
+    """取最严重的退出码。数值越大越严重（0<1<10<20<30<40 不成立，单独排序）。"""
+    rank = {EXIT_PASS: 0, EXIT_STALE: 1, EXIT_WARN: 2, EXIT_INPUT: 3,
+            EXIT_HARD: 4, EXIT_ENV_GAP: 5}
+    worst = EXIT_PASS
+    for code in codes:
+        if code is None:
+            continue
+        if rank.get(code, 9) > rank.get(worst, 0):
+            worst = code
+    return worst
+
+
+def find_forge_cli():
+    for path in FORGE_CLI_CANDIDATES:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+# --- 各阶段 ----------------------------------------------------------------
+
+def stage_derive(game_dir: str, write: bool) -> int:
+    args = ["--game-dir", game_dir]
+    if write:
+        args.append("--write")
+    rc, out = _run("art_derive.py", args)
+    _echo("derive", rc, out)
+    return rc
+
+
+def stage_spec(game_dir: str, write: bool) -> int:
+    args = ["--game-dir", game_dir]
+    if write:
+        args.append("--write")
+    rc, out = _run("art_spec.py", args)
+    _echo("spec(art_spec)", rc, out)
+    if rc != EXIT_PASS:
+        return rc
+    # 真正的校验器：ui_spec.py 建 plan
+    rc2, out2 = _run("ui_spec.py", ["--game-dir", game_dir])
+    _echo("spec(ui_spec)", rc2, out2)
+    return _worst(rc, rc2)
+
+
+def stage_theme(game_dir: str, check_only: bool) -> int:
+    args = ["--game-dir", game_dir]
+    if check_only:
+        args.append("--check")
+    rc, out = _run("ui_theme_build.py", args)
+    _echo("theme", rc, out)
+    return rc
+
+
+def stage_fit(game_dir: str, write: bool) -> int:
+    args = ["--game-dir", game_dir]
+    if write:
+        args.append("--write")
+    rc, out = _run("art_fit.py", args)
+    _echo("fit", rc, out)
+    return rc
+
+
+def stage_gate(game_dir: str) -> int:
+    rc1, out1 = _run("ui_gate.py", ["--game-dir", game_dir])
+    _echo("gate(ui_gate 静态)", rc1, out1)
+    rc2, out2 = _run("ui_audit.py", ["--game-dir", game_dir])
+    _echo("gate(ui_audit 实测)", rc2, out2)
+    return _worst(rc1, rc2)
+
+
+def stage_selfcheck(game_dir: str) -> int:
+    """不依赖 Godot 的令牌快检：对比度 / 可点面积 / 几何是否装得下。
+
+    只报工程事实，不打分。ui_audit 需要 Godot 二进制，这条在无引擎环境下也能跑。
+    """
+    import art_core
+    import art_derive
+
+    brief = art_derive.derive(game_dir)
+    tokens = brief["ui"]["tokens"]
+    problems, warns = [], []
+    obs = {}
+
+    for backdrop in ("bg", "panel"):
+        ratio = art_core.wcag_contrast(tokens["text"], tokens[backdrop])
+        obs["contrast_text_" + backdrop] = round(ratio, 2)
+        if ratio < 4.5:
+            problems.append("text 对 %s 对比度 %.2f < 4.5" % (backdrop, ratio))
+    for key in ("accent", "danger", "ok"):
+        ratio = art_core.wcag_contrast(tokens[key], tokens["panel"])
+        obs["contrast_%s_panel" % key] = round(ratio, 2)
+        if ratio < 3.0:
+            warns.append("%s 对 panel 对比度 %.2f < 3.0" % (key, ratio))
+
+    import art_spec
+    min_target = int(brief["ui"]["min_target_px"])
+    ref_w, ref_h = brief["rendering"]["base_resolution"]
+    spec_obj = art_spec.build_spec(brief, game_dir)
+    tappable_kinds = ("button", "checkbox", "line_edit")
+    for comp in spec_obj["components"]:
+        if comp["kind"] not in tappable_kinds:
+            continue
+        size = comp.get("size") or []
+        height = int(size[1]) if len(size) == 2 else 0
+        obs["target_%s" % comp["id"]] = height
+        if height < min_target:
+            problems.append("%s 参考分辨率下高 %dpx < min_target_px %d"
+                            % (comp["id"], height, min_target))
+
+    if not brief["ui"]["screens"] and not brief["ui"]["code_ui_files"]:
+        warns.append("既没有 .tscn 界面也没有代码构建界面的证据：可能还没有可套主题的 UI")
+
+    verdict = "HARD_FAIL" if problems else ("PASS_WITH_WARN" if warns else "PASS")
+    print("selfcheck: %s" % verdict)
+    print("  参考分辨率 %dx%d / 最小可点 %dpx" % (ref_w, ref_h, min_target))
+    for key in sorted(obs):
+        print("    %-28s %s" % (key, obs[key]))
+    for item in problems:
+        print("    HARD " + item)
+    for item in warns:
+        print("    warn " + item)
+    if verdict == "HARD_FAIL":
+        return EXIT_HARD
+    return EXIT_WARN if warns else EXIT_PASS
+
+
+def stage_assets(game_dir: str, brief_path=None) -> int:
+    """统御 game-asset-forge。未安装时明确 ENV_GAP，不假装成功。"""
+    forge = find_forge_cli()
+    if forge is None:
+        print("assets: ENV_GAP 找不到 game-asset-forge（~/.agents/skills/game-asset-forge/scripts/forge_cli.py）")
+        return EXIT_ENV_GAP
+    print("assets: 统御 %s" % forge)
+
+    src = brief_path or os.path.join(game_dir, "design", "art-brief.json")
+    if not os.path.isfile(src):
+        print("assets: ENV_GAP 缺 %s（先跑 derive --write）" % src)
+        return EXIT_ENV_GAP
+
+    proc = subprocess.run([PY, forge, "--help"], capture_output=True, text=True)
+    print("assets: forge_cli --help rc=%d" % proc.returncode)
+    for line in (proc.stdout or "").strip().splitlines()[:20]:
+        print("  " + line)
+
+    # 退出码映射：这里只做契约声明与前置检查；实际派发需要 forge 的 brief 格式，
+    # 由 art_assets_bridge 在后续轮次实现（当前轮不调用真实生图，避免误烧算力）。
+    print("assets: 本层已完成前置检查；实际派发由 art_assets_bridge 负责（下一轮接入）")
+    return EXIT_PASS
+
+
+def stage_survey(games_dir: str) -> int:
+    games_dir = os.path.abspath(games_dir)
+    rows = []
+    for name in sorted(os.listdir(games_dir)):
+        path = os.path.join(games_dir, name)
+        if not os.path.isdir(path) or not os.path.isfile(os.path.join(path, "project.godot")):
+            continue
+        has_spec = os.path.isfile(os.path.join(path, "design", "ui-spec.json"))
+        has_theme = os.path.isfile(os.path.join(path, "ui", "theme.tres"))
+        has_brief = os.path.isfile(os.path.join(path, "design", "art-brief.json"))
+        rc, out = _run("art_derive.py", ["--game-dir", path, "--json"])
+        if rc != EXIT_PASS:
+            rows.append({"game": name, "error": "derive 失败"})
+            continue
+        brief = json.loads(out)
+        counts = brief["assets"]["counts"]
+        rows.append({
+            "game": name,
+            "brief": has_brief,
+            "spec": has_spec,
+            "theme": has_theme,
+            "ref": "x".join(str(v) for v in brief["rendering"]["base_resolution"]),
+            "style": brief["style"]["name"] or "-",
+            "declared": counts["declared"],
+            "sprites": counts["sprites"],
+            "bg": counts["backgrounds"],
+            "ui": counts["ui"],
+            "warnings": len(brief["warnings"]),
+        })
+
+    head = "%-22s %-5s %-5s %-6s %-9s %-26s %4s %4s %3s %3s %3s" % (
+        "game", "brief", "spec", "theme", "res", "style", "decl", "spr", "bg", "ui", "warn")
+    print(head)
+    print("-" * len(head))
+    for row in rows:
+        if row.get("error"):
+            print("%-22s %s" % (row["game"], row["error"]))
+            continue
+        style = row["style"]
+        if len(style) > 26:
+            style = style[:24] + ".."
+        print("%-22s %-5s %-5s %-6s %-9s %-26s %4d %4d %3d %3d %3d" % (
+            row["game"],
+            "Y" if row["brief"] else "-",
+            "Y" if row["spec"] else "-",
+            "Y" if row["theme"] else "-",
+            row["ref"], style,
+            row["declared"], row["sprites"], row["bg"], row["ui"], row["warnings"]))
+    missing = [r["game"] for r in rows if not r.get("error") and not r["theme"]]
+    print("\n缺 theme.tres 的游戏：%d / %d" % (len(missing), len(rows)))
+    if missing:
+        print("  " + ", ".join(missing))
+    return EXIT_PASS
+
+
+# --- 主流程 ----------------------------------------------------------------
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="游戏美术总控（game-art-forge）")
+    parser.add_argument("stage", choices=("derive", "spec", "theme", "gate", "selfcheck",
+                                          "fit", "assets", "all", "survey"))
+    parser.add_argument("--game-dir", default=".")
+    parser.add_argument("--games-dir")
+    parser.add_argument("--write", action="store_true", help="允许写设计文件")
+    parser.add_argument("--check", action="store_true", help="theme 只校验不生成")
+    args = parser.parse_args(argv)
+
+    if args.stage == "survey":
+        target = args.games_dir or args.game_dir
+        return stage_survey(target)
+
+    game_dir = os.path.abspath(args.game_dir)
+    if not os.path.isdir(game_dir):
+        print("art_forge: --game-dir 不是目录：%s" % game_dir, file=sys.stderr)
+        return EXIT_INPUT
+
+    if args.stage == "derive":
+        return stage_derive(game_dir, args.write)
+    if args.stage == "spec":
+        return stage_spec(game_dir, args.write)
+    if args.stage == "theme":
+        return stage_theme(game_dir, args.check)
+    if args.stage == "gate":
+        return stage_gate(game_dir)
+    if args.stage == "selfcheck":
+        return stage_selfcheck(game_dir)
+    if args.stage == "fit":
+        return stage_fit(game_dir, args.write)
+    if args.stage == "assets":
+        return stage_assets(game_dir)
+
+    # all
+    codes = [stage_derive(game_dir, args.write)]
+    codes.append(stage_spec(game_dir, args.write))
+    if any(c in (EXIT_INPUT, EXIT_ENV_GAP) for c in codes):
+        print("\nart_forge: 前序阶段失败，停止（不跳过闸门）")
+        return _worst(*codes)
+    codes.append(stage_theme(game_dir, args.check))
+    # 闭环：Godot 实测最小尺寸 → 回填几何 → 重建 theme → 再验
+    if args.write:
+        for round_index in range(3):
+            # fit 改的是 ui-spec.json；plan 与 theme 都是它的下游产物，必须依次重建
+            fit_rc = stage_fit(game_dir, write=True)
+            codes.append(fit_rc)
+            if fit_rc not in (EXIT_PASS, EXIT_WARN):
+                break
+            rc_plan, out_plan = _run("ui_spec.py", ["--game-dir", game_dir])
+            if rc_plan != EXIT_PASS:
+                _echo("plan(rebuild %d)" % (round_index + 1), rc_plan, out_plan)
+                codes.append(rc_plan)
+                break
+            rc_theme, out_theme = _run("ui_theme_build.py", ["--game-dir", game_dir])
+            if rc_theme != EXIT_PASS:
+                _echo("theme(rebuild %d)" % (round_index + 1), rc_theme, out_theme)
+                codes.append(rc_theme)
+                break
+            if "无需调整" in out_theme or "已生成" not in out_theme:
+                # fit 没有改动 → 几何已收敛，退出闭环
+                pass
+            # 用实测判断是否收敛：再量一次最小尺寸
+            probe, _rc, _err = (None, 0, "")
+            import art_fit
+            probe, _audit_rc, _err = art_fit._run_audit(game_dir)
+            if probe is None:
+                break
+            with open(os.path.join(game_dir, "design", "ui-spec.json"), "r", encoding="utf-8") as fh:
+                current = json.load(fh)
+            remaining = art_fit.compute_fit(current, probe.get("measurements") or {})
+            if not remaining:
+                break
+    codes.append(stage_selfcheck(game_dir))
+    codes.append(stage_gate(game_dir))
+    worst = _worst(*codes)
+    print("\nart_forge --all: %s" % {0: "PASS", 1: "STALE", 10: "PASS_WITH_WARN",
+                                     20: "INPUT_ERROR", 30: "HARD_FAIL",
+                                     40: "ENV_GAP"}.get(worst, "rc=%d" % worst))
+    return worst
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

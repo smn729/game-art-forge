@@ -1,0 +1,177 @@
+---
+name: game-art-forge
+description: 游戏美术总控技能——从游戏主题与内容自动推导美术方向（风格/调色板/UI 令牌/组件集/界面清单），生成 Godot 主题与界面规格，跑静态与运行时双闸门；需要贴图质感时统御 game-asset-forge 生成角色/物件/特效/背景/精灵表/分层塔。触发词：自动设计游戏UI、游戏美术流水线、统一游戏画风、生成整套UI主题、美术方向推导、游戏美术缺口、批量优化游戏美术、美术总控、art forge。
+---
+
+# game-art-forge
+
+**V1.0.0（2026-12-07 首版）** — 游戏美术的**总监层**，与 `game-asset-forge`（**工厂层**）是上下游关系：
+
+```
+game-art-forge（本项目）
+  ├─ derive   游戏内容  ──→ design/art-brief.json      美术总纲（风格/令牌/组件/素材缺口）
+  ├─ spec     art-brief ──→ design/ui-spec.json         UI 规格（可人工编辑）
+  ├─ theme    ui-spec   ──→ ui/theme.tres               Godot 主题（字节确定）
+  ├─ fit      Godot 实测 → design/ui-spec.json          按实际文本宽度回填几何（闭环）
+  ├─ gate     贴图 + 实测 → rc 0/10/30/40               静态门 + 运行时门
+  └─ assets   art-brief ──→ 子进程统御 game-asset-forge  角色/物件/特效/背景/精灵表/分层塔
+```
+
+**为什么是一个技能而不是两个**：UI 与游戏资源共用同一份输入（`design/art-contract.json` 的 palette、
+`assets/asset-spec.json` 的风格声明、玩法内容）与同一个目标（整个游戏看起来是一套东西）。
+拆成两个技能，推导层会各写一份并逐渐漂移。
+
+**为什么不直接复用游戏仓的 `_tools/ui_*.py`**：那批文件从来不是通用件（路径写死 `_tools/`、
+依赖 `design_materialize` / `asset_style` / `asset_gate`）。本技能把其中的**纯函数**下放到
+`vendor/art_core.py`，把 4 个 Godot 运行时助手放进 `vendor/`，使技能可搬到任何 Godot 项目。
+重的素材生成链路不复刻，走 `game-asset-forge` 子进程。
+
+## 0. 开工前必须确认的三件事
+
+1. **这个项目是不是 Godot 4.4.1 / 4.6.3**。`vendor/godot.sh` 只支持这两个版本；其他版本
+   需要扩展 `vendor/engine_version.py` 的 `SUPPORTED`，否则 `gate` 直接 ENV_GAP(40)。
+2. **参考分辨率**。以 `project.godot` 的 `display/window/size/viewport_*` 为准，**不要猜**。
+   实测同一批游戏里 360×640 竖屏与 1280×720 横屏混杂，猜错会让整套 UI 布局差一个量级。
+3. **有没有美术契约**。`design/art-contract.json`（首选）→ `design/blueprint.json#art_direction`
+   → `assets/asset-spec.json#style`。三者都没有时会用兜底中性调色板并在 `warnings` 里明说，
+   不会假装这个游戏有美术方向。
+
+## 1. 用法
+
+```bash
+SK=~/.agents/skills/game-art-forge
+
+# 单游戏全流程（写设计文件 + 跑闭环回填 + 双闸门）
+python3 $SK/scripts/art_forge_cli.py all --game-dir /path/to/game --write
+
+# 分步
+python3 $SK/scripts/art_forge_cli.py derive    --game-dir . --write
+python3 $SK/scripts/art_forge_cli.py spec      --game-dir . --write
+python3 $SK/scripts/art_forge_cli.py theme     --game-dir .
+python3 $SK/scripts/art_forge_cli.py fit       --game-dir . --write
+python3 $SK/scripts/art_forge_cli.py selfcheck --game-dir .   # 无 Godot 也能跑
+python3 $SK/scripts/art_forge_cli.py gate      --game-dir .
+
+# 批量看缺口
+python3 $SK/scripts/art_forge_cli.py survey --games-dir /path/to/games
+```
+
+`--write` 是**唯一**会改文件的开关；不加就是只读预览。`all` 不带 `--write` 时
+只跑到能跑的地方，不会偷偷写规格。
+
+## 2. 退出码（本层）
+
+| 码 | 含义 | 下一步 |
+|---|---|---|
+| 0 | PASS | 进下游 |
+| 1 | STALE（plan/theme 与上游不一致） | 重跑 theme |
+| 10 | PASS_WITH_WARN | 可交付，warnings 进报告 |
+| 20 | INPUT_ERROR（参数/缺文件） | 修参数 |
+| 30 | HARD_FAIL（工程事实不达标） | 看问题清单 |
+| 40 | ENV_GAP（缺 Godot 二进制 / 拿不到实测） | 装引擎或延后 |
+
+**只有 0 与 10 能当成功**。其余一律不得上报「已完成」。
+
+## 3. 统御 game-asset-forge 的契约
+
+`assets` 阶段用**子进程**调 `~/.agents/skills/game-asset-forge/scripts/forge_cli.py`，
+不 import 它的 `batch_runner`：
+
+- 它是独立仓，有自己的 `runtime.json`、状态机与 `12 RUNNING_IN_BG` 异步契约；
+  import 内部模块会把两层焊死，也破坏它的发布契约。
+- 子进程 + 退出码是它**已经公布的**接口，换实现不影响本层。
+
+退出码映射（照实处理，不掩盖）：
+
+| forge rc | 本层行为 |
+|---|---|
+| 0 COMPLETED | 采纳产物，进下游 |
+| 10 WAITING_REVIEW | 挂起为 `AWAITING_HUMAN`，打印审图页路径，**不重试** |
+| 11 NEEDS_HUMAN_FIX | 同上，附问题清单 |
+| 12 RUNNING_IN_BG | 轮询 `status`，**不重复派发** |
+| 13 自己续跑 | 继续轮询 |
+| 20 输入非法 | 本层参数错，不改素材状态 |
+| 30 ComfyUI 不可达 | 环境问题，不改素材状态 |
+| 31 运行时错 | 记录并上报 |
+
+## 4. 「自动设计」到底自动在哪
+
+**确定性推导**（不是 LLM 抽卡，同一输入必出同一字节）：
+
+- **UI 令牌 6 键**：从调色板按角色派——`bg` 取最暗并去饱和（≤0.20）、`text` 取最亮并去饱和（≤0.10）、
+  `panel` 取暗色里彩度最低的一档再压到 ≤0.18、`accent` 取暖色（20°–70°）里彩度×明度最高、
+  `danger` 取红区（345°–15°）、`ok` 取绿区（90°–160°）。**角色色必须中性，饱和度留给强调色**。
+- **WCAG 自动校正**：`text` 同时对 `bg` 与 `panel` 不足 4.5:1 时，按固定 6% 步进调亮度直到达标。
+- **显式契约不被篡改**：`art-contract.ui_theme` 声明的 6 色原样保留；不达标只记 warning，
+  由人决定，不替人改艺术契约。
+- **字号按参考分辨率缩放**：1080p 的 36/72/28 是锚，按 `ref_h/1080` 缩放，正文不低于 16px。
+  （踩过的坑：把 36px 抄到 360×640 竖屏，Godot 实测按钮最小宽 200px > 固定宽 137px，文本溢出。）
+- **组件集按证据收敛**：基础 10 件恒定；`hp/health/生命`、`coin/score/金币`、`pause/暂停`
+  等玩法信号命中才追加对应变体件。
+- **界面清单**：读 `.tscn` 根节点（`Control`/`CanvasLayer`）；很多游戏界面是代码 `new` 出来的，
+  另用 `Control.new(` 等 API 信号探测，两者都记为事实。
+
+**闭环回填**（这是「自动优化」的关键）：`fit` 阶段跑 `ui_audit --json` 拿到 Godot 实测的
+每个控件最小尺寸，只在**内容撑破固定尺寸**时放大，然后重建 plan 与 theme，再测一次直到收敛。
+它必须配两条硬约束，否则会无限膨胀：
+
+1. **只增不减**：`art_spec` 生成时对既有尺寸取 `max(推导值, 既有值)`，
+   否则每次重新推导都会把放大过的尺寸压回去。
+2. **不加 padding**：audit 的 `min` 是 `max(控件当前尺寸, 内容最小尺寸)`，
+   在它上面再加余量，下次量出来又更大（实测 231→235→239 一直长）。
+
+## 5. 闸门
+
+| 门 | 判什么 | 谁能跑 |
+|---|---|---|
+| `selfcheck` | 令牌对比度、可点面积、几何是否装得下 | 纯 Python，无 Godot 依赖 |
+| `ui_gate` | 贴图尺寸/九宫格/元数据块/角落 alpha | 纯 Python（Pillow） |
+| `ui_audit` | 主题真在 Godot 里下发、变体 StyleBox 颜色、命中区、文本是否溢出 | 需要 Godot 二进制 |
+
+**只判工程事实，不判审美、不出质量分**。画风统一、像不像、界面美不美只能人看。
+
+## 6. 已知边界（照实说）
+
+- **不生成贴图 UI**：默认 `backend=procedural`（StyleBoxFlat），零九宫格拉伸风险。
+  切 `texture` 需要 `game-asset-forge` 扩一个 UI 组件类 kind——**尚未实现**。
+- **不生成 `.tscn` 界面**：当前只产出规格与主题；界面结构表达（JSON schema vs 直接生成场景）
+  是下一轮议题。
+- **不做像素级水印擦除**：只做 PNG 元数据块剥离（`tEXt`/`iTXt`/`zTXt`/`eXIf`），
+  与 `game-asset-forge` 最后一环一致。
+- **需要 Godot 4.4.1 或 4.6.3**。同一时刻机器上只能跑一个 Godot（`vendor/godot_lock.py`），
+  锁被占用时本层退避重试 8 次 × 5 秒，仍占用才报 ENV_GAP。
+
+## 7. 目录
+
+```
+scripts/
+  art_forge_cli.py     唯一入口（derive/spec/theme/fit/gate/selfcheck/assets/survey/all）
+  art_derive.py        内容 → art-brief（确定性推导）
+  art_spec.py          art-brief → ui-spec.json（只增不减）
+  art_fit.py           Godot 实测 → 回填几何（闭环、幂等）
+  ui_spec.py           规格校验 → ui-plan.json
+  ui_theme_build.py    plan → theme.tres（字节确定）
+  ui_gate.py           静态贴图门
+  ui_audit.py + .gd    Godot 实测门
+vendor/
+  art_core.py          颜色/对比度/PNG 元数据/美术源（纯函数）
+  godot.sh             Godot 启动（机器级单实例锁）
+  godot_lock.py        单实例锁实现
+  godot_import.py      导入判定
+  engine_version.py    版本路由（4.4.1 / 4.6.3）
+tests/
+  test_art_derive.py   推导层 12 组回归（脚本式）
+  test_ui_pipeline.py  规格/主题/闸门 12 条（pytest）
+```
+
+## 8. 验收
+
+```bash
+cd ~/.agents/skills/game-art-forge
+python3 tests/test_art_derive.py        # 期望 RESULT: PASS（12 组）
+python3 -m pytest tests/ -q             # 期望 12 passed
+
+# 真项目端到端（幂等：连跑两轮 spec sha 必须一致）
+python3 scripts/art_forge_cli.py all --game-dir /path/to/game --write
+python3 scripts/art_forge_cli.py all --game-dir /path/to/game --write
+```

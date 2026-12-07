@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""game-art-forge 推导层回归测试（脚本式，非 pytest：python3 直跑，退出码 0/30）。
+
+覆盖的是「自动设计」这一层最容易静默出错的地方：
+  推导确定性、令牌角色正确性、WCAG 自动校正、显式契约不被篡改、
+  几何下限、只增不减、闭环回填的幂等性、project.godot 分辨率解析、素材清单双格式。
+
+为什么要这些：这一层没有 Godot 也能跑，一旦错就是「整批游戏 UI 都按错的分辨率/配色生成」，
+而且错得很安静（ui_gate 只看贴图、ui_audit 只看下发）。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SKILL = os.path.dirname(HERE)
+SCRIPTS = os.path.join(SKILL, "scripts")
+VENDOR = os.path.join(SKILL, "vendor")
+for _p in (SCRIPTS, VENDOR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import art_core          # noqa: E402
+import art_derive        # noqa: E402
+import art_fit           # noqa: E402
+import art_spec          # noqa: E402
+
+FAILS = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    print(("  PASS %s" % name) if ok else ("  FAIL %s  %s" % (name, detail)))
+    if not ok:
+        FAILS.append("%s %s" % (name, detail))
+
+
+def make_game(root: str, *, project_text: str = "", game_json: dict | None = None,
+              art_contract: dict | None = None, asset_spec: dict | None = None,
+              sprites=(), fonts=()) -> str:
+    os.makedirs(root, exist_ok=True)
+    if project_text:
+        io.open(os.path.join(root, "project.godot"), "w", encoding="utf-8").write(project_text)
+    if game_json is not None:
+        io.open(os.path.join(root, "game.json"), "w", encoding="utf-8").write(
+            json.dumps(game_json, ensure_ascii=False))
+    if art_contract is not None:
+        os.makedirs(os.path.join(root, "design"), exist_ok=True)
+        io.open(os.path.join(root, "design", "art-contract.json"), "w", encoding="utf-8").write(
+            json.dumps(art_contract, ensure_ascii=False))
+    if asset_spec is not None:
+        os.makedirs(os.path.join(root, "assets"), exist_ok=True)
+        io.open(os.path.join(root, "assets", "asset-spec.json"), "w", encoding="utf-8").write(
+            json.dumps(asset_spec, ensure_ascii=False))
+    for rel in sprites:
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        io.open(path, "wb").write(b"\x89PNG\r\n\x1a\n")
+    for rel in fonts:
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        io.open(path, "wb").write(b"font")
+    return root
+
+
+PROJECT_PORTRAIT = """[display]
+window/size/viewport_width=360
+window/size/viewport_height=640
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+window/stretch/scale_mode="fractional"
+
+[application]
+config/name="T"
+"""
+
+PROJECT_LANDSCAPE = """[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/stretch/scale_mode="integer"
+"""
+
+
+# --- T1 确定性 -------------------------------------------------------------
+def t1_determinism(tmp: str) -> None:
+    print("T1 推导确定性（同输入必须同字节）")
+    game = make_game(os.path.join(tmp, "t1"), project_text=PROJECT_PORTRAIT,
+                     game_json={"id": "t1", "workflow_version": "x"})
+    first = json.dumps(art_derive.derive(game), ensure_ascii=False, sort_keys=True)
+    second = json.dumps(art_derive.derive(game), ensure_ascii=False, sort_keys=True)
+    check("两次 derive 逐字节相同", first == second)
+
+    # 写盘幂等：第二次写不改 mtime
+    brief = art_derive.derive(game)
+    path = art_derive.write_brief(game, brief)
+    mtime1 = os.stat(path).st_mtime_ns
+    art_derive.write_brief(game, brief)
+    check("重复写 art-brief mtime 不变", os.stat(path).st_mtime_ns == mtime1)
+
+
+# --- T2 令牌角色 -----------------------------------------------------------
+def t2_roles(tmp: str) -> None:
+    print("T2 令牌角色指派（暗底亮字、中性底、暖强调）")
+    palette = ["#0A0C10", "#1A1F28", "#2E3A48", "#F2F4F7", "#FFB347", "#E5484D", "#3DD68C"]
+    game = make_game(os.path.join(tmp, "t2"), project_text=PROJECT_LANDSCAPE,
+                     asset_spec={"assets": {}, "style": {"palette": palette}})
+    brief = art_derive.derive(game)
+    tok = brief["ui"]["tokens"]
+    check("bg 是最暗色", tok["bg"] == "#0A0C10", tok["bg"])
+    check("text 是最亮色", tok["text"] == "#F2F4F7", tok["text"])
+    check("accent 取到暖色", tok["accent"] == "#FFB347", tok["accent"])
+    check("danger 取到红", tok["danger"] == "#E5484D", tok["danger"])
+    check("ok 取到绿", tok["ok"] == "#3DD68C", tok["ok"])
+    check("panel 不是强调色", tok["panel"] not in ("#FFB347", "#E5484D", "#3DD68C"), tok["panel"])
+
+
+# --- T3 WCAG 自动校正 ------------------------------------------------------
+def t3_contrast(tmp: str) -> None:
+    print("T3 低对比调色板必须被自动校正到 4.5")
+    # 暗底 + 暗字：机械取最亮也只是 #55606E，对 #1A1F28 对比不足
+    palette = ["#1A1F28", "#232A35", "#55606E", "#4A5462"]
+    game = make_game(os.path.join(tmp, "t3"), project_text=PROJECT_LANDSCAPE,
+                     asset_spec={"assets": {}, "style": {"palette": palette}})
+    brief = art_derive.derive(game)
+    tok = brief["ui"]["tokens"]
+    for backdrop in ("bg", "panel"):
+        ratio = art_core.wcag_contrast(tok["text"], tok[backdrop])
+        check("text/%s >= 4.5（实际 %.2f）" % (backdrop, ratio), ratio >= 4.5,
+              "text=%s %s=%s" % (tok["text"], backdrop, tok[backdrop]))
+    check("校正留痕在 warnings", any("对比度不足" in w for w in brief["warnings"]),
+          str(brief["warnings"]))
+
+
+# --- T4 显式契约不被篡改 ---------------------------------------------------
+def t4_explicit(tmp: str) -> None:
+    print("T4 art-contract.ui_theme 原样保留，只报 warning")
+    declared = {"bg": "#101010", "panel": "#202020", "text": "#303030",
+                "accent": "#C8703C", "danger": "#D2554A", "ok": "#4E8C6A"}
+    game = make_game(os.path.join(tmp, "t4"), project_text=PROJECT_LANDSCAPE,
+                     art_contract={"palette": ["#101010", "#202020", "#303030"],
+                                   "ui_theme": declared})
+    brief = art_derive.derive(game)
+    check("令牌与契约逐键一致", brief["ui"]["tokens"] == declared, str(brief["ui"]["tokens"]))
+    check("令牌源标为 art-contract", brief["palette"]["origin"] == "art-contract.ui_theme",
+          brief["palette"]["origin"])
+    check("低对比被记成 warning",
+          any("对比度" in w for w in brief["warnings"]), str(brief["warnings"]))
+
+
+# --- T5 几何下限 -----------------------------------------------------------
+def t5_geometry(tmp: str) -> None:
+    print("T5 组件几何下限（可点面积与最小高度）")
+    game = make_game(os.path.join(tmp, "t5"), project_text=PROJECT_PORTRAIT,
+                     game_json={"id": "t5"})
+    brief = art_derive.derive(game)
+    spec = art_spec.build_spec(brief, game)
+    by_id = {c["id"]: c for c in spec["components"]}
+    min_target = spec["min_target_px"]
+    for cid in ("button.primary", "button.secondary", "button.danger",
+                "checkbox.default", "line_edit.default"):
+        size = by_id[cid].get("size") or []
+        check("%s 高 >= min_target %d（实际 %s）" % (cid, min_target, size),
+              len(size) == 2 and size[1] >= min_target, str(size))
+    sep = by_id["separator.default"].get("size") or []
+    check("separator 高 >= 8（实际 %s）" % (sep,), len(sep) == 2 and sep[1] >= 8, str(sep))
+    check("参考分辨率来自 project.godot",
+          spec["reference_res"] == [360, 640], str(spec["reference_res"]))
+    check("stretch 取自 project.godot",
+          spec["stretch"]["aspect"] == "keep" and spec["stretch"]["scale_mode"] == "fractional",
+          str(spec["stretch"]))
+
+
+# --- T6 字号随分辨率缩放 ---------------------------------------------------
+def t6_text_sizes(tmp: str) -> None:
+    print("T6 字号随参考分辨率缩放（不能把 1080p 口径抄给小屏）")
+    big = art_derive._text_sizes(1080)
+    small = art_derive._text_sizes(640)
+    check("1080p 正文 36", big["body"] == 36, str(big))
+    check("640p 正文按比例缩小", small["body"] < big["body"], str(small))
+    check("640p 正文不低于 16px 下限", small["body"] >= 16, str(small))
+    check("title > body", small["title"] > small["body"], str(small))
+
+
+# --- T7 只增不减 -----------------------------------------------------------
+def t7_only_grow(tmp: str) -> None:
+    print("T7 art_spec 只增不减（保住 art_fit 放大过的尺寸）")
+    game = make_game(os.path.join(tmp, "t7"), project_text=PROJECT_PORTRAIT,
+                     game_json={"id": "t7"})
+    brief = art_derive.derive(game)
+    spec = art_spec.build_spec(brief, game)
+    art_spec.write_spec(game, spec)
+
+    # 模拟 art_fit 把按钮放大到 300x120
+    with io.open(os.path.join(game, art_spec.SPEC_REL), "r", encoding="utf-8") as fh:
+        saved = json.load(fh)
+    for comp in saved["components"]:
+        if comp["id"] == "button.primary":
+            comp["size"] = [300, 120]
+    art_spec.write_spec(game, saved)
+
+    again = art_spec.build_spec(art_derive.derive(game), game)
+    by_id = {c["id"]: c for c in again["components"]}
+    check("放大过的按钮尺寸被保留",
+          by_id["button.primary"]["size"] == [300, 120],
+          str(by_id["button.primary"]["size"]))
+
+
+# --- T8 闭环回填幂等 -------------------------------------------------------
+def t8_fit(tmp: str) -> None:
+    print("T8 art_fit 回填（只在内容撑破时放大，且幂等）")
+    game = make_game(os.path.join(tmp, "t8"), project_text=PROJECT_PORTRAIT,
+                     game_json={"id": "t8"})
+    spec = art_spec.build_spec(art_derive.derive(game), game)
+    art_spec.write_spec(game, spec)
+
+    # 模拟 Godot 实测：按钮内容需要 200x70，比 spec 的 137x54 大
+    measurements = {
+        "button.primary": {"min": [200.0, 70.0]},
+        "button.secondary": {"min": [137.0, 54.0]},   # 恰好相等：不该动
+        "separator.default": {"min": [216.0, 3.0]},   # 比 spec 小：不该动
+    }
+    changes = art_fit.compute_fit(spec, measurements)
+    changed_ids = {c["id"] for c in changes}
+    check("撑破的按钮被放大", "button.primary" in changed_ids, str(changed_ids))
+    check("恰好相等的组件不动", "button.secondary" not in changed_ids, str(changed_ids))
+    check("比 spec 小的组件不动", "separator.default" not in changed_ids, str(changed_ids))
+
+    updated = art_fit.apply_changes(spec, changes)
+    by_id = {c["id"]: c for c in updated["components"]}
+    check("放大后宽 >= 200", by_id["button.primary"]["size"][0] >= 200,
+          str(by_id["button.primary"]["size"]))
+    check("放大后高 >= 70", by_id["button.primary"]["size"][1] >= 70,
+          str(by_id["button.primary"]["size"]))
+
+    # 幂等：用「放大后」的状态再量一次（Godot 的 min = max(当前尺寸, 内容)）
+    remeasure = {"button.primary": {"min": by_id["button.primary"]["size"]}}
+    check("放大后再回填无改动", art_fit.compute_fit(updated, remeasure) == [],
+          str(art_fit.compute_fit(updated, remeasure)))
+
+
+# --- T9 project.godot 解析 -------------------------------------------------
+def t9_project(tmp: str) -> None:
+    print("T9 project.godot 解析（渲染基准的唯一权威来源）")
+    portrait = art_derive._read_project_godot(make_game(
+        os.path.join(tmp, "t9a"), project_text=PROJECT_PORTRAIT))
+    check("竖屏宽 360", portrait.get("display/window/size/viewport_width") == "360",
+          str(portrait))
+    check("stretch aspect 已剥引号",
+          portrait.get("display/window/stretch/aspect") == "keep", str(portrait))
+
+    game = make_game(os.path.join(tmp, "t9b"), project_text=PROJECT_LANDSCAPE)
+    brief = art_derive.derive(game)
+    check("横屏读到 1280x720", brief["rendering"]["base_resolution"] == [1280, 720],
+          str(brief["rendering"]))
+    check("basis 标为 project.godot", brief["rendering"]["basis"] == "project.godot",
+          str(brief["rendering"]))
+
+    empty = art_derive._read_project_godot(make_game(os.path.join(tmp, "t9c")))
+    check("没有 project.godot 返回空表", empty == {}, str(empty))
+
+
+# --- T10 素材清单双格式 ----------------------------------------------------
+def t10_assets(tmp: str) -> None:
+    print("T10 asset-spec.assets 的 list/dict 双格式归一")
+    as_dict = art_derive._normalize_spec_assets(
+        {"assets": {"a": {"type": "static"}, "b": {"type": "vfx"}}})
+    check("dict 格式键保留", sorted(as_dict) == ["a", "b"], str(sorted(as_dict)))
+
+    as_list = art_derive._normalize_spec_assets(
+        {"assets": [{"id": "x", "type": "static"}, {"name": "y"}, {"type": "vfx"}]})
+    check("list 格式用 id/name 作键", sorted(as_list) == ["asset-02", "x", "y"],
+          str(sorted(as_list)))
+    check("list 缺 id 时生成占位键", "asset-02" in as_list, str(sorted(as_list)))
+    check("None 返回空表", art_derive._normalize_spec_assets(None) == {})
+
+
+# --- T11 素材扫描 ----------------------------------------------------------
+def t11_scan(tmp: str) -> None:
+    print("T11 素材扫描与缺口统计")
+    game = make_game(os.path.join(tmp, "t11"), project_text=PROJECT_PORTRAIT,
+                     sprites=["assets/sprites/a.png", "assets/sprites/b.png"],
+                     asset_spec={"assets": {"a": {"type": "static"}, "c": {"type": "static"}}})
+    brief = art_derive.derive(game)
+    counts = brief["assets"]["counts"]
+    check("磁盘 sprites 计到 2", counts["sprites"] == 2, str(counts))
+    check("声明资产计到 2", counts["declared"] == 2, str(counts))
+    check("按 kind 分组存在", "static" in brief["assets"]["declared_by_kind"],
+          str(brief["assets"]["declared_by_kind"]))
+
+
+# --- T12 无美术设定时必须留痕 ----------------------------------------------
+def t12_no_art(tmp: str) -> None:
+    print("T12 无美术设定不得假装有（必须 warning + 兜底调色板）")
+    game = make_game(os.path.join(tmp, "t12"), project_text=PROJECT_PORTRAIT,
+                     game_json={"id": "t12"})
+    brief = art_derive.derive(game)
+    check("美术源标为 none", brief["inputs"]["art_source"] == "none",
+          brief["inputs"]["art_source"])
+    check("有「无美术设定」warning",
+          any("art-contract" in w for w in brief["warnings"]), str(brief["warnings"]))
+    check("令牌仍然齐 6 键",
+          all(brief["ui"]["tokens"].get(k) for k in
+              ("bg", "panel", "text", "accent", "danger", "ok")),
+          str(brief["ui"]["tokens"]))
+
+
+def main() -> int:
+    print("game-art-forge 推导层回归\n")
+    with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
+        for fn in (t1_determinism, t2_roles, t3_contrast, t4_explicit, t5_geometry,
+                   t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
+                   t11_scan, t12_no_art):
+            fn(tmp)
+            print()
+    if FAILS:
+        print("RESULT: FAIL（%d 条）" % len(FAILS))
+        for item in FAILS:
+            print("  - " + item)
+        return 30
+    print("RESULT: PASS（12 组全部通过）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

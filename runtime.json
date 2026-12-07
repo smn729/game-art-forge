@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "name": "game-art-forge",
+  "version": "1.0.0",
+  "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
+  "game_asset_forge": {
+    "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
+    "note": "子进程统御，不 import batch_runner：它是独立仓，有自己 runtime.json 与 12 RUNNING_IN_BG 异步契约。",
+    "kinds_supported": ["static", "vfx", "background", "layered_tower", "sprite_sheet"],
+    "kinds_missing": {
+      "ui_component": "钢筋未接：game-asset-forge 没有 UI 组件 kind，UI 贴图后端（backend=texture）当前不可用，默认走 StyleBoxFlat。"
+    },
+    "exit_codes": {
+      "0": "COMPLETED（采纳产物进下游）",
+      "10": "WAITING_REVIEW（挂起 AWAITING_HUMAN，打印审图页路径，不重试）",
+      "11": "NEEDS_HUMAN_FIX（同上，附问题清单）",
+      "12": "RUNNING_IN_BG（轮询 status，不重复派发）",
+      "13": "自己续跑（继续轮询）",
+      "20": "输入非法（本层参数错，不改素材状态）",
+      "30": "ComfyUI 不可达（环境问题，不改素材状态）",
+      "31": "运行时错（记录并上报）"
+    }
+  },
+  "godot": {
+    "runner": "vendor/godot.sh",
+    "lock": "vendor/godot_lock.py",
+    "supported_versions": ["4.4.1", "4.6.3"],
+    "default_version": "4.4.1",
+    "lock_retries": 8,
+    "lock_backoff_sec": 5,
+    "note": "机器级单实例锁：同一时刻只能跑一个 Godot。锁被别的进程占着时本层退避重试，不当成自己的失败。"
+  },
+  "derivation": {
+    "token_keys": ["bg", "panel", "text", "accent", "danger", "ok"],
+    "text_min_contrast": 4.5,
+    "non_text_min_contrast": 3.0,
+    "panel_max_luminance": 0.22,
+    "desaturate": {"bg": 0.20, "panel": 0.18, "text": 0.10},
+    "contrast_nudge_step": 0.06,
+    "contrast_nudge_steps": 24,
+    "text_size_anchor_1080p": {"body": 36, "title": 72, "caption": 28},
+    "text_size_floor": {"body": 16, "title": 24, "caption": 12},
+    "note": "角色色必须中性、饱和度留给 accent/danger/ok；显式 art-contract.ui_theme 不被篡改，只报 warning。"
+  },
+  "fit": {
+    "max_rounds": 3,
+    "note": "闭环回填两条硬约束：①只增不减（art_spec 对既有尺寸取 max）②不加 padding（audit 的 min = max(当前尺寸, 内容最小)，加余量会无限膨胀 231→235→239）。"
+  },
+  "gates": {
+    "selfcheck": {"needs_godot": false, "note": "令牌对比度 / 可点面积 / 几何是否装得下"},
+    "ui_gate": {"needs_godot": false, "note": "贴图尺寸 / 九宫格 / 元数据块 / 角落 alpha"},
+    "ui_audit": {"needs_godot": true, "note": "主题是否真在引擎里下发 / 变体 StyleBox 颜色 / 命中区 / 文本溢出"}
+  },
+  "exit_codes": {
+    "0": "PASS",
+    "1": "STALE（plan/theme 与上游不一致）",
+    "10": "PASS_WITH_WARN",
+    "20": "INPUT_ERROR",
+    "30": "HARD_FAIL",
+    "40": "ENV_GAP（缺 Godot 二进制 / 拿不到实测）"
+  },
+  "boundaries": {
+    "no_texture_ui": "默认 backend=procedural（StyleBoxFlat）；切 texture 需 game-asset-forge 扩 UI 组件 kind，未实现。",
+    "no_tscn_generation": "只产出规格与主题，不生成 .tscn 界面。",
+    "no_pixel_watermark_removal": "只做 PNG 元数据块剥离（tEXt/iTXt/zTXt/eXIf），不做像素级水印擦除。",
+    "no_aesthetic_judgement": "闸门只判工程事实，不判审美、不出质量分。"
+  }
+}
