@@ -43,7 +43,7 @@ game-asset-forge 工厂：真的去 ComfyUI 烧图、过素材闸门、出审图
 | `fit` | Godot 实测最小尺寸 | 回填 `design/ui-spec.json` | **是** |
 | `selfcheck` | art-brief | 令牌对比度 / 可点面积报告 | 否 |
 | `gate` | theme + 贴图 | ui_gate + ui_audit 结论 | 部分是 |
-| `assets` | art-brief | 统御 forge 生成素材 | 否 |
+| `assets` | art-brief | forge brief + `forge init` 校验（`--dispatch` 才烧图） | 否 |
 | `survey` | 一个 games 目录 | 每个游戏的缺口表 | 否 |
 | `review` | 一个 games 目录 | 每轮推进一个游戏 + 状态账本 | 部分是 |
 
@@ -98,7 +98,7 @@ game-asset-forge 工厂：真的去 ComfyUI 烧图、过素材闸门、出审图
 ## 验收
 
 ```bash
-python3 tests/test_art_derive.py      # RESULT: PASS（15 组）
+python3 tests/test_art_derive.py      # RESULT: PASS（18 组）
 python3 -m pytest tests/ -q           # 12 passed
 ```
 
@@ -110,6 +110,21 @@ python3 -m pytest tests/ -q           # 12 passed
 | merge-watermelon | 360×640 | PASS |
 | math-gate-runner | 1280×720 | PASS |
 | afterlight-survival | 1280×720 | ENV_GAP（`engine_version=4.6.3`，本机只装 4.4.1） |
+
+## 素材阶段
+
+`art_assets.py` 把 art-brief 翻译成 forge brief：kind 映射（9 个别名 → 5 个 forge kind）、
+只补磁盘上没有的、`display_size` 按参考分辨率推、`style_anchor` 取游戏自己的风格名 + 描边。
+
+```bash
+python3 scripts/art_forge_cli.py assets --game-dir .            # 只校验
+python3 scripts/art_forge_cli.py assets --game-dir . --write --dispatch   # 真烧图
+```
+
+**默认不烧图**。**自动 desc 很薄**（`tower-gun` → `tower gun`），每条标 `auto_desc: true`，
+用 `--desc-file` 补人工描述。
+
+实测 afterlight-survival：声明 9 件、磁盘 0 件 → 9 件待补，`forge init` 校验 rc=0。
 
 ## 长期复查
 

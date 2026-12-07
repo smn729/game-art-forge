@@ -28,6 +28,7 @@ for _p in (SCRIPTS, VENDOR):
 import art_core          # noqa: E402
 import art_derive        # noqa: E402
 import art_fit           # noqa: E402
+import art_assets        # noqa: E402
 import art_review        # noqa: E402
 import art_spec          # noqa: E402
 
@@ -362,12 +363,85 @@ def t15_classify(tmp: str) -> None:
     check("rc 1 → error（STALE 不算完成）", art_review.classify(1) == "error")
 
 
+# --- T16 kind 映射 ----------------------------------------------------------
+def t16_kind_map(tmp: str) -> None:
+    print("T16 asset-spec.type → forge kind 映射（只认五类）")
+    for alias, expect in (("static", "static"), ("sprite", "static"), ("vfx", "vfx"),
+                          ("effect", "vfx"), ("background", "background"),
+                          ("bg", "background"), ("layered_tower", "layered_tower"),
+                          ("tower", "layered_tower"), ("sprite_sheet", "sprite_sheet")):
+        got = art_assets._auto_kind({"type": alias})
+        check("%s → %s" % (alias, expect), got == expect, got)
+    check("未知 type 退回 static", art_assets._auto_kind({"type": "nonsense"}) == "static")
+
+    print()
+    print("T16b 无法翻译的 kind 必须记诊断，不静默丢弃")
+    brief = {"rendering": {"base_resolution": [1280, 720]},
+             "palette": {"all": ["#000000"]},
+             "style": {"name": "x"},
+             "assets": {"declared_by_kind": {"weird_kind": ["a1"]},
+                        "on_disk": {"sprites": [], "backgrounds": [], "ui": []}}}
+    _forge, diag = art_assets.build_forge_brief(brief, tmp)
+    check("skipped_kind 记到 a1",
+          any(d["id"] == "a1" for d in diag["skipped_kind"]), str(diag))
+
+
+# --- T17 只补缺的 -----------------------------------------------------------
+def t17_missing_only(tmp: str) -> None:
+    print("T17 已在磁盘上的资产不重烧")
+    brief = {"rendering": {"base_resolution": [360, 640]},
+             "palette": {"all": ["#000000", "#FFFFFF"]},
+             "style": {"name": "扁平", "outline_color": "#111111", "outline_weight_pct": 2},
+             "assets": {"declared_by_kind": {"static": ["a", "b"]},
+                        "on_disk": {"sprites": ["assets/sprites/a.png"],
+                                    "backgrounds": [], "ui": []}}}
+    forge, diag = art_assets.build_forge_brief(brief, tmp)
+    ids = {item["id"] for item in forge["assets"]}
+    check("b 待补", "b" in ids, str(ids))
+    check("a 已在磁盘跳过", "a" not in ids, str(ids))
+    check("跳过项记诊断", "a" in diag["already_on_disk"], str(diag["already_on_disk"]))
+
+
+# --- T18 派发前置条件 -------------------------------------------------------
+def t18_dispatch_ready(tmp: str) -> None:
+    print("T18 派发前置（style_anchor 空则拒绝，auto_desc 必须留痕）")
+    brief = {"rendering": {"base_resolution": [360, 640]},
+             "palette": {"all": ["#000000"]},
+             "style": {"name": "粗墨线末日美漫", "outline_color": "#111116",
+                       "outline_weight_pct": 10},
+             "assets": {"declared_by_kind": {"static": ["zombie-walker"]},
+                        "on_disk": {"sprites": [], "backgrounds": [], "ui": []}}}
+    forge, diag = art_assets.build_forge_brief(brief, tmp)
+    check("style_anchor 带上风格名与描边",
+          "粗墨线末日美漫" in forge["style_anchor"] and "#111116" in forge["style_anchor"],
+          forge["style_anchor"])
+    check("无人工 desc 时标 auto_desc",
+          forge["assets"][0].get("auto_desc") is True, str(forge["assets"][0]))
+    check("auto_desc 记进诊断", "zombie-walker" in diag["auto_desc"], str(diag))
+
+    human, diag2 = art_assets.build_forge_brief(
+        brief, tmp, desc_map={"zombie-walker": "绿皮僵尸，侧身朝左，双臂前伸"})
+    check("人工 desc 生效", human["assets"][0]["desc"].startswith("绿皮僵尸"),
+          human["assets"][0]["desc"])
+    check("人工 desc 不再标 auto", "auto_desc" not in human["assets"][0],
+          str(human["assets"][0]))
+    check("诊断里不再列 auto", diag2["auto_desc"] == [], str(diag2["auto_desc"]))
+
+    empty = {"rendering": {"base_resolution": [360, 640]}, "palette": {"all": []},
+             "style": {}, "assets": {"declared_by_kind": {"static": ["x"]},
+                                     "on_disk": {"sprites": [], "backgrounds": [], "ui": []}}}
+    forge3, _ = art_assets.build_forge_brief(empty, tmp)
+    check("没有风格名时 style_anchor 为空", forge3["style_anchor"] == "",
+          repr(forge3["style_anchor"]))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
         for fn in (t1_determinism, t2_roles, t3_contrast, t4_explicit, t5_geometry,
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
-                   t11_scan, t12_no_art, t13_state, t14_measure, t15_classify):
+                   t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
+                   t16_kind_map, t17_missing_only, t18_dispatch_ready):
             fn(tmp)
             print()
     if FAILS:
@@ -375,7 +449,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（15 组全部通过）")
+    print("RESULT: PASS（18 组全部通过）")
     return 0
 
 

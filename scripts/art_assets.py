@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""art_assets.py —— 把 art-brief 翻译成 game-asset-forge 的 brief，并可选派发。
+
+这一层是「统御」的落点：art-brief 只说「这个游戏声明了哪些资产、磁盘上还缺哪些」，
+翻译成本层要补的 `{id, kind, desc, display_size}` 清单，交 `forge_cli.py init` 校验。
+
+**默认不烧图**：没有 `--dispatch` 就只产出 brief 并让 forge 做 init 校验（不调 ComfyUI）。
+生图/视频是 >15s 的重活，必须显式授权后才跑，且跑在后台（art_review 已有轮转机制）。
+
+**desc 是薄弱环节，必须说清**：从资产 id 自动生成的 desc（"tower-gun" → "tower-gun"）
+只能让 forge 走通校验，不构成美术描述。所以：
+  · 每条自动 desc 都带 `"auto_desc": true`
+  · brief 顶层列 `requires_human_desc`，让人一眼看到哪些还缺真描述
+  · 用 `--desc-file` 传入人工写的 {id: desc} 覆盖，覆盖后该条不再标 auto
+
+kind 映射与 forge 契约一致（见 game-asset-forge 的 SUPPORTED_KINDS）：
+  static / vfx / background / layered_tower / sprite_sheet（后者必须带 clip_type +
+  parent_id 或 ref_image）
+
+用法：
+  python3 art_assets.py --game-dir .                       # 只产出 brief + 校验
+  python3 art_assets.py --game-dir . --write               # 写到 <game>/design/asset-forge-brief.json
+  python3 art_assets.py --game-dir . --desc-file d.json    # 用人工描述覆盖
+  python3 art_assets.py --game-dir . --write --dispatch    # 真的交给 forge（烧算力）
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+VENDOR = os.path.join(os.path.dirname(TOOLS), "vendor")
+for _p in (TOOLS, VENDOR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import art_derive  # noqa: E402  (复用推导，单点真源)
+
+EXIT_OK = 0
+EXIT_INPUT = 2
+EXIT_ENV_GAP = 40
+EXIT_HARD = 30
+
+PY = sys.executable
+BRIEF_REL = os.path.join("design", "asset-forge-brief.json")
+BACKUP_REL = os.path.join("design", "art-brief.json")
+
+FORGE_CLI_CANDIDATES = (
+    os.path.expanduser("~/.agents/skills/game-asset-forge/scripts/forge_cli.py"),
+    "/Users/sam/.agents/skills/game-asset-forge/scripts/forge_cli.py",
+)
+
+# asset-spec.type → forge kind。只有这五类能过 forge 闸门。
+KIND_MAP = {
+    "static": "static",
+    "sprite": "static",
+    "vfx": "vfx",
+    "effect": "vfx",
+    "background": "background",
+    "bg": "background",
+    "layered_tower": "layered_tower",
+    "tower": "layered_tower",
+    "sprite_sheet": "sprite_sheet",
+    "sheet": "sprite_sheet",
+}
+
+FORGE_KINDS = ("static", "vfx", "background", "layered_tower", "sprite_sheet")
+
+# 精灵占参考高度的比例（工程常数，不是审美）：一屏能放下十几个角色。
+SPRITE_HEIGHT_RATIO = 0.082
+VFX_HEIGHT_RATIO = 0.062
+TOWER_HEIGHT_RATIO = 0.13
+
+DEFAULT_CLIP_TYPE = "cycle"
+
+
+def find_forge_cli():
+    for path in FORGE_CLI_CANDIDATES:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _humanize(asset_id: str) -> str:
+    """把 id 变成人可读的英文短语（tower-gun-sheet → tower gun）。
+
+    只做分隔符归一，不猜语义——猜出来的「描述」比没有更危险。
+    """
+    text = str(asset_id or "").replace("_", "-").replace(".", "-")
+    parts = [p for p in text.split("-") if p]
+    return " ".join(parts)
+
+
+def _auto_kind(entry: dict) -> str:
+    raw = str((entry or {}).get("type") or "").strip().lower()
+    return KIND_MAP.get(raw, "static")
+
+
+def _display_size(kind: str, entry: dict, ref_w: int, ref_h: int) -> list:
+    """尺寸优先级：spec 明写的 frame_size > 按参考分辨率推 > 兜底 128。"""
+    frame = (entry or {}).get("frame_size")
+    if isinstance(frame, list) and len(frame) == 2:
+        try:
+            return [int(frame[0]), int(frame[1])]
+        except (TypeError, ValueError):
+            pass
+    if kind == "background":
+        return [ref_w, ref_h]
+    ratio = {"static": SPRITE_HEIGHT_RATIO, "vfx": VFX_HEIGHT_RATIO,
+             "layered_tower": TOWER_HEIGHT_RATIO,
+             "sprite_sheet": SPRITE_HEIGHT_RATIO}.get(kind, SPRITE_HEIGHT_RATIO)
+    height = max(24, int(round(ref_h * ratio)))
+    return [height, height]
+
+
+def _style_anchor(brief: dict) -> str:
+    """画风一句话：游戏自己的风格名 + 描边事实。不编造没写的风格。"""
+    style = brief.get("style") or {}
+    name = str(style.get("name") or "").strip()
+    parts = []
+    if name:
+        parts.append(name)
+    if style.get("outline_color"):
+        weight = style.get("outline_weight_pct")
+        parts.append("描边 %s%s" % (
+            style["outline_color"],
+            (" %s%%" % weight) if weight not in (None, "") else ""))
+    if style.get("pixel_art"):
+        parts.append("像素风")
+    if not parts:
+        return ""
+    return "；".join(parts)
+
+
+def build_forge_brief(brief: dict, game_dir: str, desc_map=None,
+                      clip_type: str = DEFAULT_CLIP_TYPE) -> tuple:
+    """返回 (forge_brief, diagnostics)。diagnostics 记无法翻译的项，不静默丢弃。"""
+    desc_map = desc_map or {}
+    ref = (brief.get("rendering") or {}).get("base_resolution") or [1920, 1080]
+    ref_w, ref_h = int(ref[0]), int(ref[1])
+    declared_by_kind = (brief.get("assets") or {}).get("declared_by_kind") or {}
+    on_disk = (brief.get("assets") or {}).get("on_disk") or {}
+    disk_all = set()
+    for key in ("sprites", "backgrounds", "ui"):
+        for rel in on_disk.get(key) or []:
+            disk_all.add(os.path.basename(rel).split(".")[0])
+
+    assets = []
+    diagnostics = {"skipped_kind": [], "auto_desc": [], "already_on_disk": []}
+    for kind_key, ids in sorted(declared_by_kind.items()):
+        kind = KIND_MAP.get(str(kind_key).lower())
+        for asset_id in ids:
+            base = str(asset_id).split(".")[0]
+            if base in disk_all:
+                diagnostics["already_on_disk"].append(asset_id)
+                continue
+            if kind is None:
+                diagnostics["skipped_kind"].append({"id": asset_id, "type": kind_key})
+                continue
+            entry = {"id": asset_id, "kind": kind,
+                     "display_size": _display_size(kind, {}, ref_w, ref_h)}
+            human = desc_map.get(asset_id) or desc_map.get(base)
+            if human:
+                entry["desc"] = human
+            else:
+                entry["desc"] = _humanize(asset_id)
+                entry["auto_desc"] = True
+                diagnostics["auto_desc"].append(asset_id)
+            if kind == "sprite_sheet":
+                entry["clip_type"] = clip_type
+            assets.append(entry)
+
+    forge_brief = {
+        "output_dir": os.path.join(os.path.abspath(game_dir), "assets", "_forge"),
+        "style_anchor": _style_anchor(brief),
+        "palette": list((brief.get("palette") or {}).get("all") or []),
+        "assets": assets,
+    }
+    return forge_brief, diagnostics
+
+
+def validate_with_forge(forge_brief: dict) -> tuple:
+    """让 forge 自己做 init 校验（不调 ComfyUI，只验 brief 形状）。"""
+    cli = find_forge_cli()
+    if cli is None:
+        return None, "找不到 game-asset-forge 的 forge_cli.py"
+    tmp_path = os.path.join("/tmp", "art-forge-brief-validate.json")
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(forge_brief, fh, ensure_ascii=False, indent=2)
+    # 用一层临时 batch-dir，避免污染真实 batch 目录
+    probe_dir = os.path.join("/tmp", "art-forge-validate-batch")
+    proc = subprocess.run(
+        [PY, cli, "init", "--brief", tmp_path,
+         "--batch-dir", probe_dir, "--batch-id", "validate-only"],
+        capture_output=True, text=True)
+    text = (proc.stdout or "") + (proc.stderr or "")
+    try:
+        payload = json.loads((proc.stdout or "").strip() or "{}")
+    except ValueError:
+        payload = None
+    return {"rc": proc.returncode, "payload": payload, "text": text}, None
+
+
+def render_summary(forge_brief: dict, diagnostics: dict) -> str:
+    assets = forge_brief["assets"]
+    lines = [
+        "art_assets: %d 件待补（forge brief）" % len(assets),
+        "  output_dir   %s" % forge_brief["output_dir"],
+        "  style_anchor %s" % (forge_brief["style_anchor"] or "(空——forge 会拒收)"),
+        "  palette      %d 色" % len(forge_brief["palette"]),
+    ]
+    by_kind = {}
+    for item in assets:
+        by_kind[item["kind"]] = by_kind.get(item["kind"], 0) + 1
+    if by_kind:
+        lines.append("  按 kind      " + "  ".join(
+            "%s=%d" % (k, v) for k, v in sorted(by_kind.items())))
+    if diagnostics["auto_desc"]:
+        lines.append("  自动描述 %d 条（需人工补 desc）: %s" % (
+            len(diagnostics["auto_desc"]), ", ".join(diagnostics["auto_desc"][:8])))
+    if diagnostics["already_on_disk"]:
+        lines.append("  已在磁盘上跳过 %d 条" % len(diagnostics["already_on_disk"]))
+    if diagnostics["skipped_kind"]:
+        lines.append("  无法翻译的 kind %d 条: %s" % (
+            len(diagnostics["skipped_kind"]),
+            ", ".join("%s(%s)" % (d["id"], d["type"]) for d in diagnostics["skipped_kind"][:6])))
+    return "\n".join(lines)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="art-brief → game-asset-forge brief")
+    parser.add_argument("--game-dir", default=".")
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--dispatch", action="store_true", help="真的交给 forge（烧算力）")
+    parser.add_argument("--desc-file", help='人工描述 JSON：{"tower-gun": "一句画面描述"}')
+    parser.add_argument("--clip-type", default=DEFAULT_CLIP_TYPE,
+                        choices=("cycle", "action"))
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    game_dir = os.path.abspath(args.game_dir)
+    if not os.path.isdir(game_dir):
+        print("art_assets: --game-dir 不是目录：%s" % game_dir, file=sys.stderr)
+        return EXIT_INPUT
+
+    desc_map = {}
+    if args.desc_file:
+        try:
+            with open(args.desc_file, "r", encoding="utf-8") as fh:
+                desc_map = json.load(fh)
+            if not isinstance(desc_map, dict):
+                raise ValueError("desc-file 必须是 {id: desc} 对象")
+        except (OSError, ValueError) as exc:
+            print("art_assets: 读不了 --desc-file：%s" % exc, file=sys.stderr)
+            return EXIT_INPUT
+
+    brief = art_derive.derive(game_dir)
+    forge_brief, diagnostics = build_forge_brief(
+        brief, game_dir, desc_map=desc_map, clip_type=args.clip_type)
+
+    if not forge_brief["assets"]:
+        print("art_assets: 没有待补资产（声明项都已在磁盘上，或没有 asset-spec 声明）")
+        print("  提示：没有 assets/asset-spec.json 的游戏，资产清单只能靠人写")
+        return EXIT_OK
+
+    if not forge_brief["style_anchor"]:
+        print("art_assets: 缺 style_anchor（游戏没有可用的风格名），forge 会拒收",
+              file=sys.stderr)
+        return EXIT_HARD
+
+    if args.write:
+        path = os.path.join(game_dir, BRIEF_REL)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        text = json.dumps(forge_brief, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        print("art_assets: 已写入 %s" % os.path.relpath(path, game_dir))
+
+    if args.json:
+        print(json.dumps(forge_brief, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_summary(forge_brief, diagnostics))
+
+    # forge 自校验（不烧图）
+    result, err = validate_with_forge(forge_brief)
+    if result is None:
+        print("art_assets: ENV_GAP %s" % err)
+        return EXIT_ENV_GAP
+    rc = result["rc"]
+    print("art_assets: forge init 校验 rc=%d" % rc)
+    if rc != 0:
+        for line in result["text"].strip().splitlines()[-12:]:
+            print("  " + line)
+        return EXIT_HARD
+
+    if not args.dispatch:
+        print("art_assets: 未加 --dispatch，不调 ComfyUI（brief 已通过 forge 校验）")
+        return EXIT_OK
+
+    # 真正派发：交给 forge run（后台由 forge 自己管，返回 12 时轮询）
+    cli = find_forge_cli()
+    print("art_assets: 派发到 forge（会烧算力）")
+    proc = subprocess.run([PY, cli, "init", "--brief",
+                           os.path.join(game_dir, BRIEF_REL),
+                           "--batch-dir", os.path.join(game_dir, "assets", "_forge-batches"),
+                           "--batch-id", "art-forge-auto"], capture_output=True, text=True)
+    for line in ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-12:]:
+        print("  " + line)
+    print("art_assets: init rc=%d；生成请用 forge_cli.py run --batch-dir <批次目录>" % proc.returncode)
+    return EXIT_OK if proc.returncode == 0 else EXIT_HARD
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

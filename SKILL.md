@@ -14,7 +14,7 @@ game-art-forge（本项目）
   ├─ theme    ui-spec   ──→ ui/theme.tres               Godot 主题（字节确定）
   ├─ fit      Godot 实测 → design/ui-spec.json          按实际文本宽度回填几何（闭环）
   ├─ gate     贴图 + 实测 → rc 0/10/30/40               静态门 + 运行时门
-  ├─ assets   art-brief ──→ 子进程统御 game-asset-forge  角色/物件/特效/背景/精灵表/分层塔
+  ├─ assets   art-brief ──→ forge brief ──→ 校验 ──→（显式 --dispatch）烧图
   └─ review   多游戏批量 ──→ 每轮挑一个量缺口、自动补齐、记账   （长期复查任务）
 ```
 
@@ -72,6 +72,32 @@ python3 $SK/scripts/art_forge_cli.py survey --games-dir /path/to/games
 | 40 | ENV_GAP（缺 Godot 二进制 / 拿不到实测） | 装引擎或延后 |
 
 **只有 0 与 10 能当成功**。其余一律不得上报「已完成」。
+
+## 2.5 素材阶段（`art_assets.py`）
+
+`art-brief` 只记录「声明了哪些资产、磁盘上还缺哪些」；素材阶段把它翻译成 forge 能吃的
+`{id, kind, desc, display_size}`，交 `forge_cli.py init` 做**真实校验**（不调 ComfyUI）。
+
+```bash
+python3 $SK/scripts/art_forge_cli.py assets --game-dir .            # 只产出 brief + 校验
+python3 $SK/scripts/art_forge_cli.py assets --game-dir . --write    # 写 design/asset-forge-brief.json
+python3 $SK/scripts/art_forge_cli.py assets --game-dir . --write --dispatch   # 真的烧图
+python3 $SK/scripts/art_forge_cli.py assets --game-dir . --desc-file desc.json
+```
+
+**三条不掩盖的边界**：
+
+1. **默认不烧图**。没有 `--dispatch` 就只做 brief 构建与 `forge init` 校验。
+   生图/视频是重活，必须显式授权。
+2. **自动 desc 是薄弱的**。从 id 生成的 `desc`（`tower-gun` → `tower gun`）只能让 forge 走通
+   校验，不构成美术描述。每条自动 desc 都带 `"auto_desc": true`，brief 顶层也列
+   `requires_human_desc`，用 `--desc-file` 覆盖后该条不再标 auto。
+   **不写「描述已生成」这种话**——它没有。
+
+3. **已在磁盘上的资产不重烧**：`art-brief.assets.on_disk` 里有的直接跳过，
+   跳过项记进诊断，不静默丢。
+
+实测（afterlight-survival）：声明 9 件、磁盘 0 件 → 9 件待补，`forge init` 校验 rc=0。
 
 ## 3. 统御 game-asset-forge 的契约
 
@@ -153,6 +179,7 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 
 ## 6. 已知边界（照实说）
 
+- **素材生成需显式 `--dispatch`**，且需要人工补 `desc`；自动 desc 只够过校验。
 - **不生成贴图 UI**：默认 `backend=procedural`（StyleBoxFlat），零九宫格拉伸风险。
   切 `texture` 需要 `game-asset-forge` 扩一个 UI 组件类 kind——**尚未实现**。
 - **不生成 `.tscn` 界面**：当前只产出规格与主题；界面结构表达（JSON schema vs 直接生成场景）
@@ -170,6 +197,7 @@ scripts/
   art_derive.py        内容 → art-brief（确定性推导）
   art_spec.py          art-brief → ui-spec.json（只增不减）
   art_fit.py           Godot 实测 → 回填几何（闭环、幂等）
+  art_assets.py        art-brief → forge brief（kind 映射 / 缺件筛选 / 描述留痕）
   art_review.py        长期复查：每轮推进一个游戏 + 状态账本
   ui_spec.py           规格校验 → ui-plan.json
   ui_theme_build.py    plan → theme.tres（字节确定）

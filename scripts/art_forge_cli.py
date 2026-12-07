@@ -226,28 +226,19 @@ def stage_selfcheck(game_dir: str) -> int:
     return EXIT_WARN if warns else EXIT_PASS
 
 
-def stage_assets(game_dir: str, brief_path=None) -> int:
-    """统御 game-asset-forge。未安装时明确 ENV_GAP，不假装成功。"""
-    forge = find_forge_cli()
-    if forge is None:
-        print("assets: ENV_GAP 找不到 game-asset-forge（~/.agents/skills/game-asset-forge/scripts/forge_cli.py）")
-        return EXIT_ENV_GAP
-    print("assets: 统御 %s" % forge)
-
-    src = brief_path or os.path.join(game_dir, "design", "art-brief.json")
-    if not os.path.isfile(src):
-        print("assets: ENV_GAP 缺 %s（先跑 derive --write）" % src)
-        return EXIT_ENV_GAP
-
-    proc = subprocess.run([PY, forge, "--help"], capture_output=True, text=True)
-    print("assets: forge_cli --help rc=%d" % proc.returncode)
-    for line in (proc.stdout or "").strip().splitlines()[:20]:
-        print("  " + line)
-
-    # 退出码映射：这里只做契约声明与前置检查；实际派发需要 forge 的 brief 格式，
-    # 由 art_assets_bridge 在后续轮次实现（当前轮不调用真实生图，避免误烧算力）。
-    print("assets: 本层已完成前置检查；实际派发由 art_assets_bridge 负责（下一轮接入）")
-    return EXIT_PASS
+def stage_assets(game_dir: str, write: bool, dispatch: bool = False,
+                 desc_file=None) -> int:
+    """统御 game-asset-forge：art-brief → forge brief → 校验 →（可选）派发。"""
+    args = ["--game-dir", game_dir]
+    if write:
+        args.append("--write")
+    if dispatch:
+        args.append("--dispatch")
+    if desc_file:
+        args += ["--desc-file", desc_file]
+    rc, out = _run("art_assets.py", args)
+    _echo("assets", rc, out)
+    return rc
 
 
 def stage_survey(games_dir: str) -> int:
@@ -315,6 +306,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--games-dir")
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
     parser.add_argument("--check", action="store_true", help="theme 只校验不生成")
+    parser.add_argument("--dispatch", action="store_true",
+                        help="assets 阶段真的调 ComfyUI（烧算力，默认只校验 brief）")
+    parser.add_argument("--desc-file", help="assets 阶段的人工描述 JSON（{id: desc}）")
     args = parser.parse_args(argv)
 
     if args.stage == "survey":
@@ -339,7 +333,7 @@ def main(argv: list[str]) -> int:
     if args.stage == "fit":
         return stage_fit(game_dir, args.write)
     if args.stage == "assets":
-        return stage_assets(game_dir)
+        return stage_assets(game_dir, args.write, args.dispatch, args.desc_file)
 
     # all
     codes = [stage_derive(game_dir, args.write)]
