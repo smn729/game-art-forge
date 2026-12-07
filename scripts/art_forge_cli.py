@@ -150,6 +150,13 @@ def stage_theme(game_dir: str, check_only: bool) -> int:
         args.append("--check")
     rc, out = _run("ui_theme_build.py", args)
     _echo("theme", rc, out)
+    # 退出码 0 不等于文件存在：实测出现过 theme 阶段报 PASS 但 ui/theme.tres 没落盘，
+    # 一路跑到 audit 才炸成「主题加载失败」，把根因埋掉。这里就地拦。
+    if not check_only and rc == EXIT_PASS:
+        theme_path = os.path.join(game_dir, "ui", "theme.tres")
+        if not os.path.isfile(theme_path):
+            print("  theme: PASS 但 %s 不存在 —— 主题没落盘，后面 audit 必挂" % theme_path)
+            return EXIT_HARD
     return rc
 
 
