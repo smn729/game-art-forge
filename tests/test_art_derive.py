@@ -749,6 +749,56 @@ def t25_land(tmp: str) -> None:
     check("错误点明缺清单", "manifest" in str(empty.get("detail")))
 
 
+def t26_review(tmp):
+    """长期复查：下划线目录不算游戏 + 自动提交只收自己的文件"""
+    import art_review as rv
+    import subprocess
+
+    games = os.path.join(tmp, "games")
+    os.makedirs(games, exist_ok=True)
+
+    def mk(name):
+        d = os.path.join(games, name)
+        os.makedirs(os.path.join(d, "design"), exist_ok=True)
+        io.open(os.path.join(d, "project.godot"), "w", encoding="utf-8").write("config_version=5\n")
+        io.open(os.path.join(d, "design", "art-brief.json"), "w", encoding="utf-8").write("{}\n")
+        return d
+
+    real = mk("real-game")
+    mk("_tools")
+    mk("_fixture_probe")
+    mk(".hidden")
+
+    names = [g["id"] for g in rv.scan_games(games)]
+    check("下划线目录不算游戏", names == ["real-game"], str(names))
+    check("隐藏目录不算游戏", ".hidden" not in names, str(names))
+
+    subprocess.run(["git", "init", "-q", real], check=True)
+    io.open(os.path.join(real, "other.txt"), "w", encoding="utf-8").write("别人的半成品\n")
+    os.makedirs(os.path.join(real, "ui"), exist_ok=True)
+    io.open(os.path.join(real, "ui", "theme.tres"), "w", encoding="utf-8").write("[gd_resource]\n")
+
+    note = rv.commit_art(real, "real-game")
+    check("首次提交成功", note.startswith("已提交"), note)
+    stat = subprocess.run(["git", "-C", real, "show", "--name-only", "--format=", "HEAD"],
+                          capture_output=True, text=True).stdout.split()
+    check("只收了美术文件", sorted(stat) == ["design/art-brief.json", "ui/theme.tres"], str(stat))
+    check("别人的文件没被提交", "other.txt" not in stat, str(stat))
+
+    note2 = rv.commit_art(real, "real-game")
+    check("二次调用无变化", "无变化" in note2, note2)
+
+    io.open(os.path.join(real, "project.godot"), "a", encoding="utf-8").write("somebody/else=1\n")
+    os.makedirs(os.path.join(real, "scenes", "ui"), exist_ok=True)
+    io.open(os.path.join(real, "scenes", "ui", "main.tscn"), "w", encoding="utf-8").write("[gd_scene]\n")
+    note3 = rv.commit_art(real, "real-game")
+    stat3 = subprocess.run(["git", "-C", real, "show", "--name-only", "--format=", "HEAD"],
+                           capture_output=True, text=True).stdout.split()
+    check("别人的 project.godot 改动未纳入", "project.godot" not in stat3, str(stat3))
+    check("提示里说明未纳入", "project.godot" in note3, note3)
+    check("自己的场景文件照常提交", "scenes/ui/main.tscn" in stat3, str(stat3))
+
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -756,7 +806,8 @@ def main() -> int:
                    t6_text_sizes, t7_only_grow, t8_fit, t9_project, t10_assets,
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
-                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land):
+                   t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
+                   t26_review):
             fn(tmp)
             print()
     if FAILS:
@@ -764,7 +815,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（25 组全部通过）")
+    print("RESULT: PASS（26 组全部通过）")
     return 0
 
 

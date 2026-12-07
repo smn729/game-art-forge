@@ -280,6 +280,27 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 
 **只判工程事实，不判审美、不出质量分**。画风统一、像不像、界面美不美只能人看。
 
+## 5. 长期复查（art_review.py）
+
+一个游戏补完就换下一个，不靠人记进度。账本在 `<games-dir>/.art-forge-state.json`，
+但**状态每次都从磁盘重算**，账本只是给人看的投影（记录说 done、磁盘缺件 → 标 `stale`）。
+
+```bash
+python3 scripts/art_review.py --games-dir /path/to/games --status
+python3 scripts/art_review.py --games-dir /path/to/games --rounds 5
+```
+
+- 扫描跳过 `.` 与 `_` 开头的目录——`_tools` / `_ui_kit` / `_fixture_*` 不是游戏，
+  算进账本会让「还剩几个」永远骗人。
+- 「完成」= `design/art-brief.json` + `design/ui-spec.json` + `ui/theme.tres` 都在，
+  且 `all` 的 rc ∈ {0,10}。素材缺口（无背景贴图、声明了 sprites 但磁盘 0 件）只记不阻塞，
+  因为补素材要烧算力，那是人决定的事。
+- 达标才自动提交。**只收本流水线生成的文件**：`design/art-*.json`、`assets/ui/ui-plan.json`、
+  `ui/theme.*`、`scenes/ui/`；`project.godot` 只在「已被跟踪且 diff 只有 `[gui]`/`theme/custom`」时收。
+  绝不 `git add assets/sprites`——那目录里可能有别人正在改的素材。
+  （2026-12-07 实测踩过：整目录 add 把另一个会话未提交的 17 个素材文件一起提交了，已 `git reset` 回退。）
+- 仓库一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏。
+
 ## 6. 已知边界（照实说）
 
 - **素材生成需显式 `--dispatch`**，且需要人工补 `desc`；自动 desc 只够过校验。

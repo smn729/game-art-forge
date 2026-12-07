@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -133,5 +133,29 @@
     "idempotent": "adopt 每次刷 updated_at 与每条 added_at；本模块比对这些时间戳之外的一切，相同就把旧字节原样写回。实测二跑 sha 与 mtime 都不变。",
     "inputs": "assets/_forge-batches/dist/manifest.json",
     "outputs": "assets/sprites/<id>.png 等 + assets/asset-manifest.json（disclosure_required=true）"
+  },
+  "review": {
+    "why": "每轮挑一个游戏量缺口→跑 all→记账；不许靠人记上次做到哪儿",
+    "scan": "跳过 `.` 与 `_` 开头的目录（_tools/_ui_kit/_fixture_* 不是游戏）",
+    "done_rule": "art-brief + ui-spec + theme.tres 齐、且 all 的 rc ∈ {0,10}",
+    "commit": {
+      "when": "只在 status=done 时提交",
+      "whitelist": [
+        "design/art-brief.json",
+        "design/ui-spec.json",
+        "design/ui-screens.json",
+        "assets/ui/ui-plan.json",
+        "ui/theme.tres",
+        "ui/theme.manifest.json",
+        "scenes/ui/"
+      ],
+      "project_godot": "仅当已被跟踪且 diff 只有 [gui]/theme/custom 那几行才纳入",
+      "never": [
+        "assets/sprites",
+        "assets/asset-manifest.json",
+        "整目录 git add"
+      ],
+      "no_head": "仓里一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏"
+    }
   }
 }

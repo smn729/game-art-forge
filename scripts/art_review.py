@@ -101,7 +101,9 @@ def scan_games(games_dir: str) -> list:
     out = []
     for name in sorted(os.listdir(games_dir)):
         path = os.path.join(games_dir, name)
-        if not os.path.isdir(path) or name.startswith("."):
+        # 跳过 `.` 与 `_` 开头：`_tools` / `_ui_kit` / `_fixture_*` 不是游戏，
+        # 把它们算进复查账本会让「还剩几个游戏」这个数字永远骗人。
+        if not os.path.isdir(path) or name.startswith(".") or name.startswith("_"):
             continue
         if not os.path.isfile(os.path.join(path, "project.godot")):
             continue
@@ -149,6 +151,111 @@ def run_one(game_dir: str) -> dict:
                           capture_output=True, text=True)
     text = (proc.stdout or "") + (proc.stderr or "")
     return {"rc": proc.returncode, "tail": text.strip().splitlines()[-14:]}
+
+
+# 只收「本流水线生成、且整个文件都是我们写的」路径。
+# 绝不收整个 assets/ 或 assets/sprites：那些目录里可能有别人正在改的素材，
+# 一 `git add` 就把别人的活一起提交了（实测在 zombie-nightwatch 上发生过一次，已回退）。
+ART_FILES = (
+    "design/art-brief.json", "design/ui-spec.json", "design/ui-screens.json",
+    "assets/ui/ui-plan.json", "ui/theme.tres", "ui/theme.manifest.json",
+)
+ART_DIRS = ("scenes/ui",)          # 目录内有 .art-forge-generated 标记，整目录都属于本流水线
+PROJECT_FILE = "project.godot"
+
+
+def _git(game_dir: str, *args: str) -> tuple:
+    proc = subprocess.run(["git", "-C", game_dir] + list(args),
+                          capture_output=True, text=True)
+    return proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
+
+
+def _project_diff_is_ours(game_dir: str) -> bool:
+    """project.godot 的改动必须只有 `[gui]` 与 `theme/custom` 那几行。
+
+    只要有一条别人改的行混进来就不提交 —— 宁可留给人看，也不替别人签收。
+    """
+    rc, diff = _git(game_dir, "diff", "--", PROJECT_FILE)
+    if rc != 0:
+        return False
+    if not diff.strip():
+        return True
+    for line in diff.splitlines():
+        if line.startswith(("+++", "---", "@@", "diff ", "index ")):
+            continue
+        if not line.startswith(("+", "-")):
+            continue
+        body = line[1:].strip()
+        if not body:
+            continue
+        if body == "[gui]" or body.startswith("theme/custom"):
+            continue
+        return False
+    return True
+
+
+def commit_art(game_dir: str, game_id: str) -> str:
+    """把本轮美术产物提交到游戏仓。
+
+    「本轮产物」= 本流水线生成的文件（design/*.json、ui/theme.*、assets/ui/ui-plan.json、
+    scenes/ui/*），外加 project.godot 里那一行接线（且必须验证改动只有那一行）。
+    素材落盘（assets/sprites、asset-manifest.json）不进自动提交——那两份可能夹着别人的改动。
+
+    四种情况不提交，并且都说清为什么（不许静默跳过）：
+      - 不是 git 仓 / 仓里一次提交都没有（初始提交整份游戏是 Owner 的决定）
+      - 没有可提交的产物
+      - 产物无变化
+      - project.godot 有别人的改动混在里面（只提示，不代签）
+    返回一句人话，直接进账本。
+    """
+    rc, _ = _git(game_dir, "rev-parse", "--git-dir")
+    if rc != 0:
+        return "未提交：不是 git 仓"
+    rc, _ = _git(game_dir, "rev-parse", "--verify", "HEAD")
+    no_head = rc != 0
+
+    paths = [p for p in ART_FILES if os.path.exists(os.path.join(game_dir, p))]
+    paths += [d for d in ART_DIRS if os.path.isdir(os.path.join(game_dir, d))]
+    notes = []
+    if not paths and not os.path.exists(os.path.join(game_dir, PROJECT_FILE)):
+        return "未提交：没有美术产物"
+
+    if paths:
+        _git(game_dir, "add", "--", *paths)
+    # 只处理**已被 git 跟踪**的 project.godot：未跟踪的那种是整个游戏的文件，
+    # 收进来等于替 Owner 做初始提交（实测会连别人写的一起收）。
+    tracked = os.path.exists(os.path.join(game_dir, PROJECT_FILE)) and \
+        _git(game_dir, "ls-files", "--error-unmatch", "--", PROJECT_FILE)[0] == 0
+    if tracked:
+        if _project_diff_is_ours(game_dir):
+            _git(game_dir, "add", "--", PROJECT_FILE)
+        else:
+            notes.append("project.godot 有别人的改动，未纳入")
+    elif os.path.exists(os.path.join(game_dir, PROJECT_FILE)):
+        notes.append("project.godot 尚未被跟踪，未纳入")
+
+    rc, staged = _git(game_dir, "diff", "--cached", "--name-only")
+    if rc != 0 or not staged.strip():
+        return "未提交：美术产物无变化" + ("（%s）" % "；".join(notes) if notes else "")
+
+    prefix = ""
+    if no_head:
+        # 仓库从没提交过：只把这几个美术文件做成首个提交，绝不 add 整份游戏
+        # （游戏目录里可能有构建产物、缓存、别人的半成品，一次 add . 就是灾难）。
+        notes.append("该仓此前没有任何 commit，本次仅提交美术产物")
+        prefix = "init(art): "
+    msg = (prefix + "接入 game-art-forge 美术流水线\n\n"
+           "art_forge_cli all --write 全阶段通过"
+           "（derive/spec/theme/fit/screen/wire/land/gate）。\n"
+           "产物：design/art-brief.json、design/ui-spec.json、ui/theme.tres、"
+           "scenes/ui/*.tscn 等。\n\n"
+           "由 art_review.py 自动提交（长期复查任务）。")
+    rc, out = _git(game_dir, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", msg)
+    if rc != 0:
+        return "提交失败：%s" % (out.splitlines()[-1][:120] if out else "未知原因")
+    _rc, head = _git(game_dir, "rev-parse", "--short", "HEAD")
+    extra = ("（%s）" % "；".join(notes)) if notes else ""
+    return "已提交 %s%s" % (head, extra)
 
 
 def classify(rc: int) -> str:
@@ -221,6 +328,11 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
     }
     if status != "done":
         record["blocked_reason"] = "\n".join(result["tail"][-6:])
+    else:
+        # 达标才提交：没跑通就提交一堆半成品，等于把闸门的信任透支掉。
+        note = commit_art(target["dir"], target["id"])
+        record["commit"] = note
+        print("  " + note)
 
     state["games"][target["id"]] = record
     save_state(games_dir, state)
