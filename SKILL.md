@@ -220,6 +220,24 @@ wide establishing shot`）一次就对了。
 已经声明了背景的游戏不会被补（`declared_by_kind` 里有 `background` 就跳过），
 所以这是「兜底」，不会覆盖任何人的美术决定。
 
+### 2.7.1 玩法元数据要进 brief
+
+`game.json` 的 `genre` / `tags` / `name` / `purpose` 是最直接的界面线索，但旧版只在内部
+`haystack` 里用、**没写进 brief**，于是 `art_screen` 拿不到——一个「合成类」游戏只能建出
+`main` 一个界面（hud / pause / gameover 全靠扫 `.gd` 关键词，骨架期没有代码可扫）。
+
+现在 brief 顶层有 `game` 段：
+
+```json
+"game": {"genre": "puzzle", "tags": ["合成", "分数", "生命"], "name": "…", "purpose": "…", "stage": "…"}
+```
+
+`art_screen._signals()` 会把这些拼进搜索文本。实测 bare2（只有 game.json、无 `.gd`）：
+加 `tags: ["合成","分数","生命"]` 后建出 `main + hud`；旧版只有 `main`。
+
+**注意**：12 个真游戏的 `game.json` 目前**都没有** `genre`/`tags` 字段，所以对它们这条链路
+仍然只能靠扫 `.gd`——要享受它得先补元数据。
+
 ### 2.8.1 没有中文字体就早停
 
 字体是主题的硬前置：没有它 `default_font` 为空、`ui_audit` 必判 HARD。旧行为是

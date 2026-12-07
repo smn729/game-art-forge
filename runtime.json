@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -297,6 +297,12 @@
       "when": "art_derive 扫不到 assets/fonts/*.otf 时写一条 warning",
       "stop": "art_forge_cli 的 all 在 derive 后看到这条 warning 就停，并打印 cp 命令",
       "measured": "空白游戏（只有 project.godot + game.json）实测：derive 点名 → 停 → 补字体后 all 全 PASS"
+    },
+    "game_meta_in_brief": {
+      "why": "game.json 的 genre/tags/name/purpose 原来只在内部 haystack 用，没进 brief；art_screen 拿不到玩法信号，一个「合成类」游戏只建出 main 一个界面",
+      "brief_key": "game.{genre,tags,name,purpose,stage}",
+      "consumed_by": "art_screen._signals（决定建 hud/pause/gameover）",
+      "measured": "bare2（只有 game.json，无 .gd 代码）：加 tags=[合成,分数,生命] 后建出 main + hud；旧版只有 main"
     }
   },
   "assets_stage": {

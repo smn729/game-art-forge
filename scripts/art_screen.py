@@ -142,6 +142,15 @@ def _signals(brief: dict, game_dir: str = "") -> str:
         parts.append(str(scene.get("scene") or ""))
     for gd in (brief.get("ui") or {}).get("code_ui_files") or []:
         parts.append(str(gd))
+    # 玩法元数据：genre / tags / name / purpose 是最直接的界面线索，
+    # 没有它就只能靠扫 .gd，而骨架期（或纯 .tscn 项目）压根没有代码可扫
+    # （2026-12-08 实测：一个「合成类 puzzle」游戏只建出 main 一个界面）。
+    meta = brief.get("game") or {}
+    for key in ("genre", "name", "purpose", "stage"):
+        if meta.get(key):
+            parts.append(str(meta[key]))
+    for tag in meta.get("tags") or []:
+        parts.append(str(tag))
     if game_dir:
         for keyword in sorted(_code_keywords(game_dir)):
             parts.append(keyword)

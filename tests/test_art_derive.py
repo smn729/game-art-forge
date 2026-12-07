@@ -1546,6 +1546,33 @@ def t47_font_precheck(tmp):
           not any("没有中文字体" in w for w in got2.get("warnings") or []),
           " / ".join(got2.get("warnings") or []))
 
+def t48_game_meta_to_brief(tmp):
+    """game.json 的玩法元数据要进 brief，art_screen 才拿得到界面线索。"""
+    print("T48 玩法元数据进 brief")
+    import art_derive as ad
+    import art_screen as asc
+
+    root = os.path.join(tmp, "t48")
+    os.makedirs(os.path.join(root, "assets", "fonts"))
+    open(os.path.join(root, "assets", "fonts", "NotoSansSC-Regular.otf"), "wb").close()
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"id": "t48", "name": "合成小游戏", "genre": "puzzle",
+                             "tags": ["合成", "分数"], "purpose": "v1 骨架"}, ensure_ascii=False))
+    brief = ad.derive(root)
+    meta = brief.get("game") or {}
+    check("genre 进 brief", meta.get("genre") == "puzzle", str(meta))
+    check("tags 进 brief", meta.get("tags") == ["合成", "分数"], str(meta))
+    check("name 进 brief", meta.get("name") == "合成小游戏", str(meta))
+    check("purpose 进 brief", meta.get("purpose") == "v1 骨架", str(meta))
+
+    haystack = asc._signals(brief, root)
+    check("art_screen 能搜到 genre", "puzzle" in haystack, haystack[:120])
+    check("art_screen 能搜到 tags", "合成" in haystack, haystack[:120])
+    check("没有 game.json 时 game 段为空",
+          (ad.derive(os.path.join(tmp, "t48b")) if os.makedirs(
+              os.path.join(tmp, "t48b"), exist_ok=True) is None else {}).get("game", {})
+          .get("genre") is None, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1554,7 +1581,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief):
             fn(tmp)
             print()
     if FAILS:
@@ -1562,7 +1589,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（47 组全部通过）")
+    print("RESULT: PASS（48 组全部通过）")
     return 0
 
 

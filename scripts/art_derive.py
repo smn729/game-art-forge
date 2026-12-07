@@ -925,6 +925,7 @@ def derive(game_dir: str) -> dict:
 
     # 玩法信号文本：组件集按证据收敛，不无条件铺满
     haystack_parts = [game.get("genre") or "", " ".join(game.get("tags") or []),
+                      game.get("name") or "", game.get("purpose") or "",
                       " ".join(code_ui["hits"]),
                       " ".join(_normalize_spec_assets(asset_spec).keys()),
                       " ".join(s["scene"] for s in screens)]
@@ -978,6 +979,16 @@ def derive(game_dir: str) -> dict:
             "auto_components": added,
             "screens": screens,
             "code_ui_files": code_ui["files"],
+        },
+        # 玩法信号也进 brief：art_screen 靠它决定建哪些界面（hud/pause/gameover）。
+        # 原来只有内部 haystack 用 genre/tags，brief 里没有，art_screen 就拿不到
+        # （2026-12-08 实测：一个「合成类」游戏只建出 main 一个界面）。
+        "game": {
+            "genre": game.get("genre"),
+            "tags": list(game.get("tags") or []),
+            "name": game.get("name"),
+            "purpose": game.get("purpose"),
+            "stage": game.get("stage"),
         },
         "assets": assets,
         "backend": "procedural",
