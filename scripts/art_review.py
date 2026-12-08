@@ -436,6 +436,55 @@ def ensure_fresh_build(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
     return {"ok": True, "status": "built", "detail": "已重新构建"}
 
 
+# 判定「这一帧什么都没画」的阈值：整图亮度标准差低于它，就认为画面是纯色（崩溃/未渲染）
+FRAME_BLANK_STD = 1.0
+
+
+def e2e_canvas_blank(game_dir: str) -> bool:
+    """e2e 是否报「canvas 没有渲染出内容」。
+
+    不能只看截图整图是否纯色 —— e2e 抓的是整页（2560×1800，含页面底色与边框），
+    canvas 是一片纯色时整图依然「有内容」。所以直接读 e2e 自己的判定：
+    `.e2e/last-run.json` 里名为「canvas 真的渲染出内容」的那条。
+    """
+    path = os.path.join(game_dir, ".e2e", "last-run.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    for check in data.get("checks") or []:
+        if not isinstance(check, dict):
+            continue
+        if "canvas" in str(check.get("name") or "") and "渲染" in str(check.get("name") or ""):
+            return check.get("status") == "FAIL"
+    return False
+
+
+def frame_is_blank(path: str) -> bool:
+    """截图是不是近乎纯色。
+
+    为什么需要：游戏启动即崩（web 端 `RuntimeError: memory access out of bounds`）
+    时 canvas 是一片纯色，e2e 会报 canvas stddev=0.0。此时再拿它跟基线比，
+    只会得出「截图回归失败」——把**引擎崩溃**记成**美术回归**，归因完全错。
+    实测 probe-ld：e2e 5 项失败、canvas stddev=0.0，且拆掉主题接线后同样崩，
+    与主题无关。
+    """
+    try:
+        from PIL import Image
+        import numpy as np
+    except ImportError:
+        return False
+    try:
+        with Image.open(path) as img:
+            gray = np.asarray(img.convert("L"), dtype=np.float32)
+    except (OSError, ValueError):
+        return False
+    if gray.size == 0:
+        return True
+    return float(gray.std()) < FRAME_BLANK_STD
+
+
 def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
     """跑一次 `just visual`，拿截图回归结论。
 
@@ -502,6 +551,12 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
         info["detail"] = info["detail"] or "visual 没给出 PASS/FAIL/GAP（rc=%d）" % proc.returncode
     if shot_note:
         info["detail"] = (info["detail"] or "") + shot_note
+    # 根本没渲染（多半是启动崩溃）→ 不能用这一帧判美术
+    if e2e_canvas_blank(game_dir) or frame_is_blank(shot_path):
+        return {"status": "gap", "structural": True,
+                "detail": "canvas 没有渲染出内容（构建可能启动即崩溃），画面不可用，"
+                          "不能据此判美术；先确认该游戏能正常启动"}
+
     # 基线比主题还老 → 差异无法归因，降为 gap（不判 FAIL、也不判 PASS 冒充结论）
     if info["status"] == "fail" and baseline_is_stale(game_dir):
         info["status"] = "gap"

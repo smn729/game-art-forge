@@ -1982,6 +1982,35 @@ def t59_button_label_legible(tmp):
         check("按钮底色 %s 上文字可读" % bg_hex, ratio >= 4.5,
               "%s on %s = %.2f" % (fg, bg_hex, ratio))
 
+def t60_blank_canvas_not_art(tmp):
+    """游戏没渲染出画面时，不能据此判美术。"""
+    print("T60 空白画面不算美术结论")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t60")
+    os.makedirs(os.path.join(root, ".e2e"))
+
+    check("没有 e2e 结果 → 不判空", rv.e2e_canvas_blank(root) is False, "")
+
+    def write(checks):
+        with open(os.path.join(root, ".e2e", "last-run.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"checks": checks}, fh, ensure_ascii=False)
+
+    write([{"name": "canvas 真的渲染出内容", "status": "FAIL"},
+           {"name": "console 无 error", "status": "FAIL"}])
+    check("canvas FAIL → 判空", rv.e2e_canvas_blank(root) is True, "")
+
+    write([{"name": "canvas 真的渲染出内容", "status": "PASS"}])
+    check("canvas PASS → 不判空", rv.e2e_canvas_blank(root) is False, "")
+
+    write([{"name": "页面与 canvas 存在", "status": "PASS"}])
+    check("没有 canvas 渲染那条 → 不判空", rv.e2e_canvas_blank(root) is False, "")
+
+    with open(os.path.join(root, ".e2e", "last-run.json"), "w") as fh:
+        fh.write("not json")
+    check("坏 JSON 不抛异常", rv.e2e_canvas_blank(root) is False, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1990,7 +2019,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art):
             fn(tmp)
             print()
     if FAILS:
@@ -1998,7 +2027,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（59 组全部通过）")
+    print("RESULT: PASS（60 组全部通过）")
     return 0
 
 

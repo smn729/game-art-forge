@@ -531,6 +531,17 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 不区分的话，要么让账本随环境抖动（把锁冲突算成未验），要么把「永远验不了」冒充成通过
 （probe-ld 降级后一度被判 `done`）。
 
+**画面是纯色时不能判美术。** 游戏启动即崩（web 端常见 `RuntimeError: memory access out of bounds`）
+时 canvas 是一片纯色，`visual.py` 只会报「截图回归失败」—— 把**引擎崩溃**记成**美术回归**。
+
+所以 `visual_probe` 读 e2e 自己写下的 `.e2e/last-run.json`，看「canvas 真的渲染出内容」那条是否 FAIL；
+命中就返回 `gap` + `structural`（→ `unverified`），detail 写「画面不可用，先确认该游戏能正常启动」。
+
+**不能只看整图是否纯色**：e2e 抓的是整页 2560×1800（含页面底色与边框），canvas 纯色时整图并不纯。
+
+**归因必须重复验证**：我曾据「拆掉主题接线后 e2e 8/8 通过」断定「主题接线让 probe-ld 崩溃」；
+重复跑同一配置后，未接线也 5 项失败 —— 那次通过是单次偶然。单次 PASS/FAIL 不足以判定因果。
+
 **已知的画面结论不因快路径消失**：`fail`/`gap` 是事实，无论本轮带不带 `--with-visual` 都必须留在
 缺口里。只有 `status == "skip"` 才表示「从没测过」。旧版只在 `with_visual` 时加缺口，于是
 `--status` 会把记录里已知的「截图回归失败」丢掉，`done` 反而算成 True。

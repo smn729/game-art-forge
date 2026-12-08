@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.26.3",
+  "version": "1.27.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -198,6 +198,13 @@
         "structural": "基线过期 / 无法归因 —— 修好基线前永远给不出结论，升级为 unverified（不算 done）",
         "transient": "Godot 锁被占 / 本轮没测到 —— 下一轮会自己好，按既有策略不阻塞（T31 锁的就是这条）",
         "why_split": "不区分的话，要么让账本随环境抖动（把锁冲突算成未验），要么把「永远验不了」冒充成通过（probe-ld 降级后一度被判 done）"
+      },
+      "blank_canvas": {
+        "why": "游戏启动即崩时 canvas 是一片纯色。拿它跟基线比只会得出「截图回归失败」——把引擎崩溃记成美术回归",
+        "how": "读 e2e 自己写下的 .e2e/last-run.json，看名为「canvas 真的渲染出内容」的那条是否 FAIL；辅助用整图亮度 std < 1.0 兜底",
+        "why_not_whole_image": "e2e 抓的是整页 2560x1800（含页面底色与边框），canvas 纯色时整图并不纯 —— 必须看 e2e 的分项判定",
+        "verdict": "gap + structural=True → unverified，不判美术、也不算 done",
+        "measured": "probe-ld 实测 canvas stddev=0.0、e2e 5 项失败；拆掉主题接线后同样崩 → 与主题无关，是它自身构建/环境问题"
       }
     },
     "hard_gap_prefixes": [
@@ -283,6 +290,11 @@
       "bug": "缺口只在 with_visual=True 时加入 gaps，于是快路径（--status / --rounds 不带 --with-visual）会把记录里已知的「截图回归失败」丢掉，done 反而算 True",
       "fix": "fail/gap 是已知事实，无论本轮测没测都留在缺口里；只有 status==skip 才表示「从没测过」",
       "test": "T58 九条"
+    },
+    "attribution_lesson": {
+      "mistake": "我曾据「拆掉主题接线后 e2e 8/8 通过」断定「主题接线让 probe-ld 崩溃」。重复跑同一配置后，未接线也 5 项失败 —— 那次通过是单次偶然",
+      "rule": "归因必须重复验证：单次 PASS/FAIL 不足以判定因果，至少同配置连跑 2~3 次",
+      "outcome": "probe-ld 的 WASM OOB 崩溃与美术无关（可能来自别的会话未提交的 42 个改动，或构建/环境抖动）"
     }
   },
   "derive": {
