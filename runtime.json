@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.26.2",
+  "version": "1.26.3",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -450,6 +450,14 @@
       "grain": "确定性噪声 + 顶部高光。同 seed 同字节；alpha 原样保留；均值不偏移（减实际均值而非固定 128）",
       "switch": "art_forge_cli all --material grain --seed N / ui_texture.py --material grain --seed N",
       "measured": "面板中心区亮度 std 0 → 12.68；整体不透明区 0 → 20.04"
+    }
+  },
+  "ui_spec": {
+    "button_label": {
+      "mechanism": "_pick_font_on(bg, palette) 在 bg/text 两个令牌里挑对比度更高的那个当按钮文字色 —— 亮金按钮配深色字，暗按钮配浅色字",
+      "measured": "12 仓主按钮实测 4.83~13.63，全部达标",
+      "false_alarm": "拿全局 text 令牌去比 accent 会得出「12/12 不可读」的假结论（最低 1.25）。按钮实际用的是 _pick_font_on 的结果，不是 text 令牌。T59 锁的是「按真实按钮底色算」",
+      "test": "T59 八条"
     }
   }
 }

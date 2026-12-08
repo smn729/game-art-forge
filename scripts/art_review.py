@@ -1052,7 +1052,7 @@ def render_status(games_dir: str, state: dict) -> None:
     finished = summary.get("done", 0)
     print("完成 %d / %d" % (finished, total))
     if summary.get("unverified"):
-        print("未验 %d（美术已齐，但玩法没写 / 基线没建 / 基线疑似串了别的游戏）"
+        print("未验 %d（美术已齐，但玩法没写 / 基线没建 / 基线过期无法归因 / 基线疑似串了别的游戏）"
               % summary["unverified"])
 
 

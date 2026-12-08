@@ -1958,6 +1958,30 @@ def t58_known_visual_survives_fastpath(tmp):
     check("环境型 gap 不阻塞", transient["done"] is True, str(transient["gaps"]))
     check("环境型 gap 不标未验", transient["unverified"] is False, "")
 
+def t59_button_label_legible(tmp):
+    """主按钮的文字色必须在按钮底色上可读（_pick_font_on 挑 bg/text 中更优者）。
+
+    这条容易误判：拿全局 text 令牌去比 accent 会得出「12 个游戏全不可读」，
+    但按钮实际用的是 _pick_font_on(按钮底色) —— 亮金按钮配深色字，实测 5~14:1。
+    所以断言必须看**主题里真正写下去的那个 font_color**。
+    """
+    print("T59 按钮文字可读")
+    import ui_spec as us
+    import art_core as ac
+
+    # 亮底 → 选深色（bg 令牌）；暗底 → 选浅色（text 令牌）
+    palette = {"bg": "#10141A", "text": "#EDEAE3", "accent": "#FFD166"}
+    on_light = us._pick_font_on("#FFD166", palette)[0]
+    check("亮底选深色", on_light == "#10141A", on_light)
+    on_dark = us._pick_font_on("#10141A", palette)[0]
+    check("暗底选浅色", on_dark == "#EDEAE3", on_dark)
+
+    for bg_hex in ("#FFD166", "#F1C40F", "#E29D4D", "#D95D39", "#10141A", "#465273"):
+        fg, _ = us._pick_font_on(bg_hex, palette)
+        ratio = ac.wcag_contrast(fg, bg_hex)
+        check("按钮底色 %s 上文字可读" % bg_hex, ratio >= 4.5,
+              "%s on %s = %.2f" % (fg, bg_hex, ratio))
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1966,7 +1990,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible):
             fn(tmp)
             print()
     if FAILS:
@@ -1974,7 +1998,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（58 组全部通过）")
+    print("RESULT: PASS（59 组全部通过）")
     return 0
 
 
