@@ -451,8 +451,9 @@ def _pick_font_on(bg_hex: str, palette: dict) -> tuple[str, str]:
 
 
 def _stylebox(bg: str, border: str, radius: float, border_width: float,
-              padding, draw_center: bool = True, expand=(0, 0, 0, 0)) -> dict:
-    return {
+              padding, draw_center: bool = True, expand=(0, 0, 0, 0),
+              shadow=None) -> dict:
+    box = {
         "draw_center": bool(draw_center),
         "bg_color": bg,
         "border_color": border,
@@ -461,6 +462,31 @@ def _stylebox(bg: str, border: str, radius: float, border_width: float,
         "content_margin": [int(round(padding[0])), int(round(padding[1]))],
         "expand_margin": [int(round(v)) for v in expand],
     }
+    if shadow:
+        # 投影是「看起来像设计过」与「看起来像占位块」之间最便宜的一步。
+        # 只给有实心面的组件加（label/separator 这种没有面，加了反而脏）。
+        box["shadow_color"] = shadow["color"]
+        box["shadow_alpha"] = shadow["alpha"]
+        box["shadow_size"] = int(round(shadow["size"]))
+        box["shadow_offset"] = [int(round(shadow["offset"][0])), int(round(shadow["offset"][1]))]
+    return box
+
+
+# 投影随基准分辨率缩放：1080p 上 10px，720p 上约 7px，不会在小画布上糊成一团
+SHADOW_SPECS = {
+    "panel": {"size": 10, "offset": (0, 4), "alpha": 0.38},
+    "button": {"size": 6, "offset": (0, 3), "alpha": 0.34},
+    "progress": {"size": 4, "offset": (0, 2), "alpha": 0.30},
+}
+
+
+def shadow_for(kind: str, scale: float, color: str):
+    spec = SHADOW_SPECS.get(kind)
+    if not spec:
+        return None
+    return {"color": color, "alpha": spec["alpha"],
+            "size": max(2, spec["size"] * scale),
+            "offset": (spec["offset"][0] * scale, spec["offset"][1] * scale)}
 
 
 def _state_artifacts(comp: dict, styleboxes: dict) -> dict | None:
@@ -494,13 +520,15 @@ def _nine_slice(requested, radius: float, border: float) -> dict | None:
     return {"left": side, "top": side, "right": side, "bottom": side}
 
 
-def build_component(comp: dict, palette: dict) -> dict:
+def build_component(comp: dict, palette: dict, scale: float = 1.0) -> dict:
     kind = comp["kind"]
     info = KINDS[kind]
     defaults = info["defaults"]
     overrides = comp.get("tokens") or {}
     comp_id = str(comp.get("id") or "")
     variant = str(comp.get("variant") or (comp_id.split(".", 1)[1] if "." in comp_id else "default")).lower()
+
+    shadow = shadow_for(kind, scale, palette["bg"])
 
     def color(role: str, fallback: str) -> str:
         if role in overrides:
@@ -539,8 +567,10 @@ def build_component(comp: dict, palette: dict) -> dict:
             font_color = color("text", "text")
         focus_border = color("focus_border", "text")
         styleboxes = {
-            "normal": _stylebox(normal_bg, border_color, radius, border, padding),
-            "hover": _stylebox(hover_bg, border_color, radius, border, padding),
+            "normal": _stylebox(normal_bg, border_color, radius, border, padding,
+                                shadow=shadow),
+            "hover": _stylebox(hover_bg, border_color, radius, border, padding,
+                               shadow=shadow),
             "pressed": _stylebox(pressed_bg, border_color, radius, border, padding),
             "disabled": _stylebox(disabled_bg, border_color, radius, border, padding),
             "focus": _stylebox(focus_border, focus_border, radius, border + 2, padding,
@@ -574,14 +604,16 @@ def build_component(comp: dict, palette: dict) -> dict:
     elif kind == "panel":
         bg = color("bg", defaults["bg"])
         border_color = color("border", defaults["border"])
-        styleboxes = {"panel": _stylebox(bg, border_color, radius, border, padding)}
+        styleboxes = {"panel": _stylebox(bg, border_color, radius, border, padding,
+                                         shadow=shadow)}
         colors = {"font": color("text", "text")}
     elif kind == "progress":
         fill = color("fill", "accent")
         bg = color("bg", defaults["bg"])
         border_color = color("border", defaults["border"])
         styleboxes = {
-            "background": _stylebox(bg, border_color, radius, border, padding),
+            "background": _stylebox(bg, border_color, radius, border, padding,
+                                    shadow=shadow),
             "fill": _stylebox(fill, fill, radius, 0, padding),
         }
         colors = {"font": color("text", "text")}
@@ -592,7 +624,15 @@ def build_component(comp: dict, palette: dict) -> dict:
     else:  # label
         styleboxes = {"normal": _stylebox("#000000", "#000000", 0, 0, (0, 0),
                                           draw_center=False)}
-        colors = {"font": color("text", "text")}
+        # 裸文字会直接压在游戏自己的背景图上，而背景图的明暗不由主题决定。
+        # 只保证「对 bg 令牌」的对比度不够：实测 hop-runner 白字压近白背景 1.04、
+        # probe-ld 1.33、merge-watermelon 1.53 —— HUD 完全读不出。
+        # 加一层背景色描边，等于给文字做像素级背板，任何底色上都站得住。
+        # 描边取 **bg 令牌**（与文字色差最大的那一端），不用混合出来的 outline 角色：
+        # i-am-rich 的 outline 是 #806E6D，与文字 #DAD2C0 只差 3.20，描边等于没画；
+        # 取 bg #49313A 后文字/描边 7.83、描边/米色底 5+，才真正立得住。
+        colors = {"font": color("text", "text"),
+                  "outline": palette["bg"]}
 
     return {
         "id": comp["id"],
@@ -623,7 +663,9 @@ def build_plan(spec: dict, palette: dict, tokens_source: str, spec_sha: str) -> 
     audit = spec.get("audit") or {}
     ref = spec.get("reference_res") or [1920, 1080]
     resolutions = audit.get("resolutions") or [list(item) for item in DEFAULT_RESOLUTIONS]
-    components = [build_component(comp, palette) for comp in spec["components"]]
+    ref_h = float(ref[1]) if len(ref) > 1 else 1080.0
+    scale = max(0.4, min(1.5, ref_h / 1080.0)) if ref_h > 0 else 1.0
+    components = [build_component(comp, palette, scale) for comp in spec["components"]]
     plan = {
         "schema_version": SCHEMA_VERSION,
         "game_id": spec["game_id"],

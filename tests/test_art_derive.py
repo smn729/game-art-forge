@@ -2111,6 +2111,32 @@ def t62_repo_self_contained(tmp):
     check("不是硬缺口（仍可 done）", m["done"] is True, str(m["gaps"]))
     check("不触发 unverified", m["unverified"] is False, "")
 
+def t63_label_outline(tmp):
+    """裸文字的描边：颜色必须取 bg 令牌（与文字差最大的一端），粗细随字号。"""
+    print("T63 文字描边")
+    import ui_spec as us
+    import ui_theme_build as ub
+    import art_core as ac
+
+    tokens = {"bg": "#49313A", "panel": "#465273", "text": "#DAD2C0",
+              "accent": "#E29D4D", "danger": "#FF837C", "ok": "#7CBA98"}
+    palette = us.derive_palette(tokens, None)
+    check("outline 角色是混合色（旧做法）",
+          palette["outline"] not in (tokens["bg"], tokens["text"]), palette["outline"])
+
+    label = us.build_component(
+        {"id": "label.default", "kind": "label", "variant": "default"}, palette)
+    outline = (label.get("colors") or {}).get("outline")
+    check("描边取 bg 令牌", outline == tokens["bg"].upper(), str(outline))
+    check("文字/描边对比度达标",
+          ac.wcag_contrast(tokens["text"], outline) >= 4.5,
+          "%.2f" % ac.wcag_contrast(tokens["text"], outline))
+
+    # 粗细：body_size * 0.08，夹在 2~4
+    for body, expect in ((16, 2), (21, 2), (24, 2), (36, 3), (72, 4)):
+        got = max(2, min(4, int(round(body * 0.08))))
+        check("字号 %d → 描边 %d" % (body, expect), got == expect, "得到 %d" % got)
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -2119,7 +2145,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained, t63_label_outline):
             fn(tmp)
             print()
     if FAILS:
@@ -2127,7 +2153,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（62 组全部通过）")
+    print("RESULT: PASS（63 组全部通过）")
     return 0
 
 

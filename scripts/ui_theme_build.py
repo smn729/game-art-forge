@@ -83,14 +83,15 @@ COLOR_KEYS = {
     "checkbox": ("font", "font_hover", "font_pressed", "font_focus", "font_disabled"),
     "line_edit": ("font", "placeholder", "caret", "selection"),
     "panel": (),
-    "progress": ("font",),
+    "progress": ("font", "outline"),
     "separator": (),
-    "label": ("font",),
+    "label": ("font", "outline"),
 }
 
 # 主题里颜色键名与调色板名的映射（palette → Godot color slot）
 COLOR_SLOTS = {
     "font": "font_color",
+    "outline": "font_outline_color",
     "font_hover": "font_hover_color",
     "font_pressed": "font_pressed_color",
     "font_focus": "font_focus_color",
@@ -188,6 +189,13 @@ def _stylebox_lines(stylebox: dict) -> list:
         f"corner_radius_bottom_right = {int(stylebox['corner_radius'])}",
         f"corner_radius_bottom_left = {int(stylebox['corner_radius'])}",
     ]
+    if stylebox.get("shadow_size"):
+        off = stylebox.get("shadow_offset") or [0, 0]
+        lines += [
+            f"shadow_color = {_color(stylebox['shadow_color'], stylebox.get('shadow_alpha', 1.0))}",
+            f"shadow_size = {int(stylebox['shadow_size'])}",
+            f"shadow_offset = Vector2({int(off[0])}, {int(off[1])})",
+        ]
     exp = stylebox.get("expand_margin") or [0, 0, 0, 0]
     if any(int(v) for v in exp):
         lines += [
@@ -354,6 +362,25 @@ def render_theme(plan: dict, game_dir: str) -> tuple[str, dict]:
         if resolved == int(text_sizes.get("body") or 0):
             continue  # 与 default_font_size 相同就不写，保持 .tres 精简
         lines.append(f'{info["type"]}/font_sizes/font_size = {resolved}')
+
+    # 文字描边：给裸文字一层背景色背板，浅色城景上也读得出来（见 ui_spec 的 label 分支）。
+    # 粗细跟字号走：2~4px，太小看不出、太大糊成一团。
+    outline = max(2, min(4, int(round(body_size * 0.08))))
+    outline_written = set()          # 基础类会被多个 label 组件重复命中，去重
+    for info in types_info:
+        comp = next(c for c in plan["components"] if c["id"] == info["id"])
+        if comp["kind"] not in ("label", "progress"):
+            continue
+        if not (comp.get("colors") or {}).get("outline"):
+            continue
+        # 裸 Label 走的是基础类（游戏代码里 `Label.new()` 不吃 variation），
+        # 所以基础类上也要写，否则只有我们生成的界面有描边
+        for cls in BASE_CLASSES.get(comp["kind"], ()):
+            if cls in outline_written:
+                continue
+            outline_written.add(cls)
+            lines.append(f'{cls}/constants/outline_size = {outline}')
+        lines.append(f'{info["type"]}/constants/outline_size = {outline}')
 
     # 全局常量：间距 / 安全边距 / 分隔线厚度
     spacing = int(plan.get("spacing", 12))
