@@ -402,7 +402,11 @@ def derive_tokens(source: dict, warnings: list) -> dict:
                 lum = art_core.hex_luminance(color)
                 if lum < text_lum and lum <= PANEL_MAX_LUM:
                     candidates.append((round(info[1], 4), round(abs(lum - bg_lum), 4), color))
-            candidates.sort()
+        # 排序必须对**两个分支**都生效。旧版只写在 `if not candidates` 里，
+        # 主路径算出了排序键却从不排序 → panel 实际按调色板顺序取第一张暗色，
+        # 「低彩度优先」形同虚设（i-am-rich-and-good 实测：取到饱和红 #B22720，
+        # 压成玫瑰灰 #805452 后太亮，逼得 danger 一路压到近黑 #280000）。
+        candidates.sort()
         if candidates:
             # 面板必须中性：候选即使低彩度也可能是饱和绿/紫，统一压到 ≤0.18
             panel = _desaturate(candidates[0][2], 0.18)
@@ -907,6 +911,9 @@ def derive(game_dir: str) -> dict:
     if source.get("source") == "none":
         warnings.append("既无 design/art-contract.json 也无 blueprint.art_direction；"
                         "美术方向全部靠兜底推导，建议人工补一份 art-contract")
+    elif source.get("source") == "assets-sampled":
+        warnings.append("没有美术声明，调色板取自仓库已有素材（%d 色，确定性取色）；"
+                        "这是推导结果，不是人的美术决定" % len(source.get("palette") or []))
     if asset_spec is None:
         warnings.append("没有 assets/asset-spec.json：素材清单只能靠扫描磁盘")
     # 字体是主题的硬前置：没有它 default_font 为空，ui_audit 会 HARD_FAIL，

@@ -326,14 +326,145 @@ def parse_visual(text: str) -> dict:
     return {"status": status, "detail": last}
 
 
+# 本流水线会改、且会打进构建产物的文件（用来判断包是不是旧的）
+ART_OUTPUT_GLOBS = (
+    "ui/theme.tres",
+    "assets/ui/ui-plan.json",
+    "project.godot",
+)
+ART_OUTPUT_DIRS = ("scenes/ui", "assets/ui/ui")
+BUILD_MARKERS = ("build/web/index.pck", "build/build-manifest.json")
+
+
+def _newest_mtime(paths) -> float:
+    newest = 0.0
+    for path in paths:
+        try:
+            newest = max(newest, os.path.getmtime(path))
+        except OSError:
+            continue
+    return newest
+
+
+def art_output_mtime(game_dir: str) -> float:
+    """本流水线最近一次改动美术产物的时间。"""
+    paths = [os.path.join(game_dir, p) for p in ART_OUTPUT_GLOBS]
+    for rel in ART_OUTPUT_DIRS:
+        root = os.path.join(game_dir, rel)
+        if not os.path.isdir(root):
+            continue
+        for name in os.listdir(root):
+            if name.endswith((".png", ".tscn", ".tres")):
+                paths.append(os.path.join(root, name))
+    return _newest_mtime(paths)
+
+
+def build_mtime(game_dir: str) -> float:
+    """构建包的时间。一份都没有时返回 0。"""
+    return _newest_mtime([os.path.join(game_dir, p) for p in BUILD_MARKERS])
+
+
+def build_is_stale(game_dir: str) -> bool:
+    """构建包是不是旧于本流水线的美术产物。
+
+    链式判据：主题/贴图/界面场景 mtime ≤ 构建包 mtime ≤ ready.png mtime。
+    任何一环倒挂，「截图回归」验的就不是当前美术。
+    """
+    built = build_mtime(game_dir)
+    if built <= 0:
+        return True
+    return built < art_output_mtime(game_dir)
+
+
+def ensure_fresh_build(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
+    """美术产物比构建包新时先 `just build`，否则截图验的是旧包。
+
+    为什么必须做：2026-12-08 实测 i-am-rich-and-good —— 令牌全换了（bg #10141A→#49313A、
+    accent #C8703C→#E29D4D），`just visual` 却报 `PASS grid=0.0%`。查 mtime 才发现
+    build/web/index.pck 是 01:50 的、主题是 18:40 的：**截图比的是一个 17 小时前的包**。
+    那时「截图回归稳定」这个结论与新版美术毫无关系，等于没验。
+
+    返回 {"ok": bool, "status": "fresh|built|failed|gap", "detail": str}
+    """
+    if not os.path.isfile(os.path.join(game_dir, "justfile")):
+        return {"ok": False, "status": "gap", "detail": "没有 justfile"}
+    art = art_output_mtime(game_dir)
+    built = build_mtime(game_dir)
+    if built >= art and built > 0:
+        return {"ok": True, "status": "fresh", "detail": ""}
+    try:
+        proc = subprocess.run(["just", "build"], cwd=game_dir, capture_output=True,
+                              text=True, timeout=timeout)
+    except FileNotFoundError:
+        return {"ok": False, "status": "gap", "detail": "本机没有 just"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "status": "gap", "detail": "build 超时（%ds）" % timeout}
+    blob = (proc.stdout or "") + (proc.stderr or "")
+    busy = lock_reason(blob)
+    if busy is not None:
+        return {"ok": False, "status": "gap", "detail": busy}
+    if proc.returncode != 0:
+        # 极简仓（测试夹具、早期骨架）没有 build recipe。此时无法确认包里有没有
+        # 新美术，但不是「构建坏了」——继续测，并在结论里标注，不假装验过。
+        if "does not contain recipe" in blob:
+            return {"ok": True, "status": "no_build_recipe",
+                    "detail": "该仓没有 build recipe，无法确认构建是否包含本次美术产物"}
+        tail = [line for line in blob.strip().splitlines() if line.strip()][-2:]
+        return {"ok": False, "status": "failed",
+                "detail": "build 失败（rc=%d）：%s" % (proc.returncode, " / ".join(tail))}
+    # 构建完再确认包确实比美术产物新（有的游戏 build 不重打包）
+    if build_mtime(game_dir) < art:
+        return {"ok": False, "status": "gap",
+                "detail": "build 跑完了但构建包仍比美术产物旧，截图无法代表新版"}
+    return {"ok": True, "status": "built", "detail": "已重新构建"}
+
+
 def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
     """跑一次 `just visual`，拿截图回归结论。
 
     这一步是「该游戏美术真的稳定了吗」的唯一事实来源——闸门只证明产物合规，
     证明不了画面。没有基线 / 没跑过 e2e 都只会是 GAP，不是 FAIL，如实区分。
+
+    **先保证构建不是旧的**：否则验的是上一个包，结论与新版美术无关。
     """
     if not os.path.isfile(os.path.join(game_dir, "justfile")):
         return {"status": "none", "detail": "没有 justfile"}
+    fresh = ensure_fresh_build(game_dir, timeout)
+    if not fresh["ok"]:
+        return {"status": "gap", "detail": "没测到画面：" + fresh["detail"]}
+    fresh_note = ""
+    if fresh["status"] == "no_build_recipe":
+        fresh_note = "；" + fresh["detail"]
+
+    # 关键：`visual.py` **只比对已有的 ready.png，不会自己截图**。
+    # 因此必须显式跑一次 e2e 重新抓图，否则比的是上一次（可能几小时前）的画面。
+    # 2026-12-08 实测 i-am-rich-and-good：ready.png 停在 03:12，主题 18:40 已换色，
+    # visual 却报 PASS grid=0.0% —— 两个旧文件互相比，跟新版美术毫无关系。
+    shot_path = os.path.join(game_dir, ".e2e", "ready.png")
+    shot_before = os.path.getmtime(shot_path) if os.path.isfile(shot_path) else 0.0
+    shot_note = fresh_note
+    try:
+        e2e = subprocess.run(["just", "e2e"], cwd=game_dir, capture_output=True,
+                             text=True, timeout=timeout)
+    except FileNotFoundError:
+        return {"status": "gap", "detail": "本机没有 just"}
+    except subprocess.TimeoutExpired:
+        return {"status": "gap", "detail": "e2e 超时（%ds），没抓成新图" % timeout}
+    e2e_blob = (e2e.stdout or "") + (e2e.stderr or "")
+    busy_e2e = lock_reason(e2e_blob)
+    if busy_e2e is not None:
+        return {"status": "gap", "detail": busy_e2e}
+    shot_after = os.path.getmtime(shot_path) if os.path.isfile(shot_path) else 0.0
+    if shot_after <= shot_before:
+        if "does not contain recipe" in e2e_blob:
+            # 极简仓没有 e2e recipe：没法保证截图是本次新抓的，但照样测并标注
+            shot_note += "；该仓没有 e2e recipe，无法确认截图是本次新抓的"
+        else:
+            return {"status": "gap",
+                    "detail": "e2e 没写出新的 ready.png（rc=%d），截图仍是旧的"
+                              % e2e.returncode}
+    elif e2e.returncode != 0:
+        shot_note += "；e2e rc=%d（交互检查有问题，与画面结论分开看）" % e2e.returncode
     try:
         proc = subprocess.run(["just", "visual"], cwd=game_dir, capture_output=True,
                               text=True, timeout=timeout)
@@ -352,6 +483,8 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
     if info["status"] == "none":
         info["status"] = "gap"
         info["detail"] = info["detail"] or "visual 没给出 PASS/FAIL/GAP（rc=%d）" % proc.returncode
+    if shot_note:
+        info["detail"] = (info["detail"] or "") + shot_note
     return info
 
 

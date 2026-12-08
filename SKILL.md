@@ -254,6 +254,34 @@ derive: 缺中文字体，停止（主题的 default_font 会是空的）
 实测：空白游戏（只有 `project.godot` + `game.json`）→ derive 点名 → 停 → 补字体后
 `all` 全 PASS_WITH_WARN。省掉一整轮白跑。
 
+### 2.8.2 没有任何美术声明时，从素材取色
+
+游戏既无 `art-contract`、又无 `blueprint.art_direction`、又无 `asset-spec.style` 时，旧版直接套
+中性兜底调色板 —— 于是做出「近黑 UI 压在暖奶油背景上」这种割裂感。i-am-rich-and-good 实测：
+UI `bg` 亮度 **0.007**，而它自己的背景主色 `#E9B289` 亮度 **0.51**，差 73 倍。
+
+现在最后一道是从**已有素材**取色（`art_core.sample_palette_from_assets`）：
+
+| 规则 | 值 |
+|---|---|
+| 扫哪些目录 | `assets/backgrounds`（优先）、`assets/sprites` |
+| 每张图 | 缩到 64×64，只统计 `alpha ≥ 200` 的像素 |
+| 量化 | PIL `MEDIANCUT`，8 色，文件按路径排序 → 同仓两次结果完全一致 |
+| 来源标注 | `source="assets-sampled"`，`palette.origin` 保持 `derived.palette`，并写一条 warning |
+
+**显式声明永远优先**：这条只在三处声明都没有时才生效，不会覆盖人的美术决定（T55 有断言）。
+
+实测效果：6 个令牌到画面色的平均距离 **54.6 → 36.2**（`bg` 从 71.5 降到 0.0，即直接取自画面）。
+
+### 2.8.3 panel 必须取低彩度暗色（排序 bug）
+
+`derive_tokens` 给 panel 算的排序键是 `(彩度, |亮度-bg|, hex)`，但 `candidates.sort()` 只写在
+「主路径没找到候选」的回退分支里 —— **主路径算出了键却从不排序**，panel 实际按调色板顺序取
+第一张暗色，「低彩度优先」形同虚设。
+
+后果（i-am-rich 实测）：取到饱和红 `#B22720` → 压成玫瑰灰 `#805452`（太亮）→ `danger` 被 WCAG
+对比度校正一路压到近黑 `#280000`。修好排序后 panel=`#465273`（中性暗蓝）、danger=`#FF837C`。
+
 ### 2.9.0 style_anchor 要把 spec 写了的画风都翻出来
 
 出图模型靠 `style_anchor` 一句约束画风。旧版只读 `name` + `outline`，于是
@@ -473,6 +501,17 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 | `PASS grid=0.0%` | `pass` | 算 |
 | `FAIL grid=9.0%` | `fail`（缺口写「截图回归失败：…」） | **不算**，也不提交 |
 | `godot_lock.py: 已有 Godot 实例在运行` | `gap`（「锁被占用，本轮没测到画面」） | 算，但不冒充结论 |
+
+**截图链必须完整：主题 ≤ 构建包 ≤ `ready.png`。** 任何一环倒挂，结论都不代表当前美术。
+
+为什么必须查：`visual.py` **只比对已有的 `ready.png`，不会自己截图**；而旧版 `--with-visual`
+只跑 `just visual`。实测 i-am-rich-and-good 换了整套令牌后 `visual` 仍报 `PASS grid=0.0%` ——
+`ready.png` 停在 03:12、主题 18:40，两个旧文件互相比。全量核查 12 仓时发现 **11 个「构建包旧于主题」、
+1 个「截图旧于构建」**，没有一仓的结论能代表当前主题。
+
+现在 `visual_probe` 做三件事：①`build_is_stale()` 判链，旧了就 `just build`；②`just e2e` 重新抓
+`ready.png` 并核对 mtime 确实前进；③才跑 `just visual`。重建失败或截图没更新 → **`gap`，不是 `pass`**。
+极简仓没有 `build`/`e2e` recipe 时继续测，但把「无法确认」写进 detail，不假装验过。
 
 > 锁冲突是环境忙，不是画面结论。2026-12-07 实测：另一会话的 `probe_arm2.gd` 让 mota-preview 的 build 直接 exit 75，
 > 此时 visual/e2e 的输出无论说什么都不能当成「画面变了」。基线文件（`.e2e/baseline.*`）在提交白名单里——

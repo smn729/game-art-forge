@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -179,7 +179,14 @@
         "GAP": "gap，只记未验，不阻塞 done"
       },
       "commit_gate": "status==done 但 after 不达标 → 降为 blocked，不提交",
-      "lock_guard": "输出里出现单实例锁/exit 75 → 记 gap（环境忙），不当成 FAIL；提交白名单含 .e2e/baseline.*"
+      "lock_guard": "输出里出现单实例锁/exit 75 → 记 gap（环境忙），不当成 FAIL；提交白名单含 .e2e/baseline.*",
+      "chain": {
+        "bug": "visual.py 只比对已有的 ready.png，不会自己截图；--with-visual 又只跑 just visual。于是「截图回归 PASS」可能是两个几小时前的旧文件互相比",
+        "measured": "2026-12-08 全量核查 12 仓：11 个「构建包旧于主题」、1 个「截图旧于构建」——没有一仓的结论能代表当前主题。i-am-rich 换了整套令牌、visual 仍报 grid=0.0%（ready.png 停在 03:12、主题 18:40）",
+        "fix": "visual_probe 改为链式：①build_is_stale 判断（主题/贴图/场景 mtime vs 构建包 mtime）→ 旧就 just build ②just e2e 重新抓 ready.png，并核对 mtime 确实前进了 ③才跑 just visual 比对",
+        "verdict": "构建陈旧且重建失败 / 截图没更新 → gap（不是 pass）；极简仓没有 build 或 e2e recipe 时继续测但把「无法确认」写进 detail，不假装验过",
+        "measured_after": "i-am-rich 由假的 grid=0.0% 变成真实的 grid=3.1%（新配色 vs 旧基线，仍在 12% 容忍内 PASS）；hop-runner 仍 0.0%（主题未变，符合预期）"
+      }
     },
     "hard_gap_prefixes": [
       "缺 ",
@@ -334,6 +341,19 @@
       "brief_key": "game.{genre,tags,name,purpose,stage}",
       "consumed_by": "art_screen._signals（决定建 hud/pause/gameover）",
       "measured": "bare2（只有 game.json，无 .gd 代码）：加 tags=[合成,分数,生命] 后建出 main + hud；旧版只有 main"
+    },
+    "palette_from_assets": {
+      "why": "游戏既没有 art-contract、也没有 blueprint.art_direction、也没有 asset-spec.style 时，旧版直接套中性兜底调色板 —— i-am-rich-and-good 因此变成「近黑 UI 压在暖奶油背景上」（UI bg 亮度 0.007 vs 画面 0.51，差 73 倍）",
+      "when": "三处声明都没有时才取；显式声明永远优先（T55 有断言）",
+      "how": "扫 assets/backgrounds（优先）与 assets/sprites，每张缩到 64x64、只统计 alpha>=200 的像素，PIL MEDIANCUT 量化 8 色；文件按路径排序 → 同仓两次取色完全一致",
+      "origin": "palette.origin=derived.palette，source=assets-sampled，并写一条 warning 明说这是推导结果不是人的美术决定",
+      "measured": "i-am-rich 采样得 #AD5822/#D38E3E/#FAE0A0/#49313A/#B22720/#D3C392/#415078/#67829A；6 个令牌到画面色的平均距离 54.6 → 36.2（bg 71.5 → 0.0）"
+    },
+    "panel_sort_bug": {
+      "bug": "panel 候选的 candidates.sort() 只写在 `if not candidates:` 回退分支里。主路径算出排序键却从不排序 → panel 实际按调色板顺序取第一张暗色，「低彩度优先」形同虚设",
+      "effect": "i-am-rich 取到饱和红 #B22720 → 压成玫瑰灰 #805452（太亮）→ danger 被 WCAG 一路压到近黑 #280000",
+      "fix": "排序移到两个分支之后，对主路径同样生效。修后 panel=#465273（中性暗蓝），danger=#FF837C（可辨的红）",
+      "regression": "T54 四条；负对照：删掉 sort 后 danger 变 #380000，T54 立刻失败"
     }
   },
   "assets_stage": {

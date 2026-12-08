@@ -1781,6 +1781,109 @@ def t53_commit_on_unverified(tmp):
     check("error 不提交", rv.should_commit("error") is False, "")
     check("env_gap 不提交", rv.should_commit("env_gap") is False, "")
 
+def t54_panel_picks_neutral(tmp):
+    """panel 必须取「低彩度的暗色」，与调色板顺序无关。"""
+    print("T54 panel 取中性暗色")
+    import art_derive as ad
+    import art_core as ac
+
+    # 故意把饱和红放前面、中性暗蓝放后面（i-am-rich 的真实采样顺序就是这样）
+    palette = ["#AD5822", "#D38E3E", "#FAE0A0", "#B22720", "#415078"]
+    warnings = []
+    tokens = ad.derive_tokens({"palette": palette, "ui_theme": {}}, warnings)["tokens"]
+    panel = tokens["panel"]
+    # 面板必须是低彩度：旧版不排序会取到红 #B22720 → 压成玫瑰灰 #805452
+    hue, chroma, _light = ad._hue_chroma(panel)
+    check("panel 彩度低（不是饱和红压出来的灰）", chroma <= 0.25,
+          "panel=%s chroma=%.3f" % (panel, chroma))
+    check("panel 是暗表面", ac.hex_luminance(panel) <= ad.PANEL_MAX_LUM,
+          "lum=%.3f" % ac.hex_luminance(panel))
+    # danger 不能被逼到近黑（旧版 #805452 太亮 → danger 压到 #280000）
+    check("danger 不是近黑", ac.hex_luminance(tokens["danger"]) > 0.05,
+          "danger=%s lum=%.3f" % (tokens["danger"], ac.hex_luminance(tokens["danger"])))
+    check("文字对比度达标",
+          ac.wcag_contrast(tokens["text"], tokens["bg"]) >= ad.TEXT_MIN_CONTRAST,
+          "%.2f" % ac.wcag_contrast(tokens["text"], tokens["bg"]))
+
+
+def t55_palette_from_assets(tmp):
+    """没有美术声明时，从已有素材取色（确定性）；无素材才用兜底常量。"""
+    print("T55 从素材取色")
+    import art_core as ac
+    from PIL import Image
+
+    root = os.path.join(tmp, "t55")
+    os.makedirs(os.path.join(root, "assets", "backgrounds"))
+    # 造一张纯暖橙背景：采样结果里必须有它的颜色
+    Image.new("RGB", (64, 64), (233, 178, 137)).save(
+        os.path.join(root, "assets", "backgrounds", "bg-main.png"))
+
+    first = ac.load_art_source(root)
+    check("无声明但有素材 → assets-sampled", first["source"] == "assets-sampled",
+          first["source"])
+    check("调色板非空", len(first["palette"]) > 0, str(first["palette"]))
+    near = min(abs(ac.hex_luminance(c) - ac.hex_luminance("#E9B289"))
+               for c in first["palette"])
+    check("采样色贴近素材主色", near < 0.25, "最接近的亮度差 %.3f" % near)
+
+    second = ac.load_art_source(root)
+    check("同一个仓两次取色一致", first["palette"] == second["palette"],
+          "%s vs %s" % (first["palette"][:3], second["palette"][:3]))
+
+    empty = os.path.join(tmp, "t55empty")
+    os.makedirs(empty)
+    third = ac.load_art_source(empty)
+    check("完全没有素材时回落兜底", third["source"] == "none", third["source"])
+    check("兜底调色板即 DEFAULT_PALETTE", list(third["palette"]) == list(ac.DEFAULT_PALETTE),
+          str(third["palette"]))
+
+    # 显式声明必须优先于采样（不许用采样覆盖人的决定）
+    declared = os.path.join(tmp, "t55decl")
+    os.makedirs(os.path.join(declared, "assets", "backgrounds"))
+    os.makedirs(os.path.join(declared, "design"))
+    Image.new("RGB", (32, 32), (255, 0, 0)).save(
+        os.path.join(declared, "assets", "backgrounds", "bg-main.png"))
+    with open(os.path.join(declared, "design", "art-contract.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"palette": ["#010203", "#040506"]}, fh)
+    fourth = ac.load_art_source(declared)
+    check("显式 art-contract 优先", fourth["source"] == "art-contract", fourth["source"])
+    check("显式调色板不被采样覆盖",
+          list(fourth["palette"]) == ["#010203", "#040506"], str(fourth["palette"]))
+
+def t56_build_chain(tmp):
+    """截图链：主题 ≤ 构建包 ≤ ready.png，任何一环倒挂都不许报画面结论。"""
+    print("T56 截图链判据")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t56")
+    os.makedirs(os.path.join(root, "ui"))
+    os.makedirs(os.path.join(root, "assets/ui/ui"))
+    os.makedirs(os.path.join(root, "build/web"))
+    theme = os.path.join(root, "ui/theme.tres")
+    pck = os.path.join(root, "build/web/index.pck")
+    with open(theme, "w") as fh: fh.write("x")
+    with open(os.path.join(root, "assets/ui/ui/a.png"), "wb") as fh: fh.write(b"x")
+
+    # 没有构建包 → 必然陈旧
+    check("无构建包算陈旧", rv.build_is_stale(root) is True, "")
+
+    # 包比主题新 → 不陈旧
+    os.utime(theme, (1000, 1000))
+    os.utime(os.path.join(root, "assets/ui/ui/a.png"), (1000, 1000))
+    with open(pck, "wb") as fh: fh.write(b"x")
+    os.utime(pck, (2000, 2000))
+    check("包比主题新 → 不陈旧", rv.build_is_stale(root) is False, "")
+
+    # 主题比包新 → 陈旧
+    os.utime(theme, (3000, 3000))
+    check("主题比包新 → 陈旧", rv.build_is_stale(root) is True, "")
+
+    # 贴图比包新也算陈旧（贴图也是美术产物）
+    os.utime(theme, (1000, 1000))
+    os.utime(os.path.join(root, "assets/ui/ui/a.png"), (4000, 4000))
+    check("贴图比包新 → 陈旧", rv.build_is_stale(root) is True, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1789,7 +1892,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain):
             fn(tmp)
             print()
     if FAILS:
@@ -1797,7 +1900,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（53 组全部通过）")
+    print("RESULT: PASS（56 组全部通过）")
     return 0
 
 
