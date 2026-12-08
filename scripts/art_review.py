@@ -364,6 +364,23 @@ def build_mtime(game_dir: str) -> float:
     return _newest_mtime([os.path.join(game_dir, p) for p in BUILD_MARKERS])
 
 
+def baseline_is_stale(game_dir: str) -> bool:
+    """基线是不是比当前主题还老。
+
+    基线的作用是「这个游戏正确的画面长这样」。当它比主题还老，任何差异都归因不了：
+    可能是主题变了，也可能是这十几天里别人改了游戏。此时判「截图回归失败」是在说谎
+    （probe-ld 实测：基线 11-26、主题 12-07，新抓图 diff 95.6%，而中间有 42 个
+    别的会话未提交的改动）。
+    """
+    base = os.path.join(game_dir, ".e2e", "baseline.png")
+    if not os.path.isfile(base):
+        return False
+    theme = os.path.join(game_dir, "ui", "theme.tres")
+    if not os.path.isfile(theme):
+        return False
+    return os.path.getmtime(base) < os.path.getmtime(theme)
+
+
 def build_is_stale(game_dir: str) -> bool:
     """构建包是不是旧于本流水线的美术产物。
 
@@ -485,7 +502,23 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
         info["detail"] = info["detail"] or "visual 没给出 PASS/FAIL/GAP（rc=%d）" % proc.returncode
     if shot_note:
         info["detail"] = (info["detail"] or "") + shot_note
+    # 基线比主题还老 → 差异无法归因，降为 gap（不判 FAIL、也不判 PASS 冒充结论）
+    if info["status"] == "fail" and baseline_is_stale(game_dir):
+        info["status"] = "gap"
+        info["detail"] = ("基线早于当前主题（baseline %s < theme %s），差异无法归因："
+                          "可能是主题改动，也可能是这期间别人改了游戏。"
+                          "确认画面正确后跑 just visual-update 重建基线。原始结论：%s"
+                          % (_stamp(os.path.join(game_dir, ".e2e", "baseline.png")),
+                             _stamp(os.path.join(game_dir, "ui", "theme.tres")),
+                             info.get("detail") or ""))
     return info
+
+
+def _stamp(path: str) -> str:
+    try:
+        return time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
+    except OSError:
+        return "—"
 
 
 def is_hard_gap(gap: str) -> bool:

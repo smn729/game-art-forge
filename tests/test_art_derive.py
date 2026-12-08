@@ -1884,6 +1884,30 @@ def t56_build_chain(tmp):
     os.utime(os.path.join(root, "assets/ui/ui/a.png"), (4000, 4000))
     check("贴图比包新 → 陈旧", rv.build_is_stale(root) is True, "")
 
+def t57_stale_baseline(tmp):
+    """基线比主题还老时，差异不可归因，不许判 FAIL。"""
+    print("T57 基线过期不可归因")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t57")
+    os.makedirs(os.path.join(root, "ui"))
+    os.makedirs(os.path.join(root, ".e2e"))
+    theme = os.path.join(root, "ui/theme.tres")
+    base = os.path.join(root, ".e2e/baseline.png")
+    with open(theme, "w") as fh: fh.write("x")
+    with open(base, "wb") as fh: fh.write(b"x")
+
+    os.utime(base, (1000, 1000))
+    os.utime(theme, (2000, 2000))
+    check("基线早于主题 → 判为过期", rv.baseline_is_stale(root) is True, "")
+
+    os.utime(base, (3000, 3000))
+    check("基线晚于主题 → 不过期", rv.baseline_is_stale(root) is False, "")
+
+    # 没有基线文件时不算「过期」（那是「从未建立」，另一档）
+    os.remove(base)
+    check("无基线文件不算过期", rv.baseline_is_stale(root) is False, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1892,7 +1916,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline):
             fn(tmp)
             print()
     if FAILS:
@@ -1900,7 +1924,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（56 组全部通过）")
+    print("RESULT: PASS（57 组全部通过）")
     return 0
 
 

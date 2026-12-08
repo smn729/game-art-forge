@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.26.0",
+  "version": "1.26.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -186,6 +186,13 @@
         "fix": "visual_probe 改为链式：①build_is_stale 判断（主题/贴图/场景 mtime vs 构建包 mtime）→ 旧就 just build ②just e2e 重新抓 ready.png，并核对 mtime 确实前进了 ③才跑 just visual 比对",
         "verdict": "构建陈旧且重建失败 / 截图没更新 → gap（不是 pass）；极简仓没有 build 或 e2e recipe 时继续测但把「无法确认」写进 detail，不假装验过",
         "measured_after": "i-am-rich 由假的 grid=0.0% 变成真实的 grid=3.1%（新配色 vs 旧基线，仍在 12% 容忍内 PASS）；hop-runner 仍 0.0%（主题未变，符合预期）"
+      },
+      "stale_baseline": {
+        "why": "基线的作用是「这个游戏正确画面长这样」。它比主题还老时，任何差异都归因不了：可能是主题变了，也可能是这十几天别人改了游戏",
+        "measured": "12 仓里 6 仓基线早于主题（dodge-runner 11-23/hop-runner 11-24/probe-ld 11-26/zombie-nightwatch 12-07 17:32/i-am-rich 01:39/math-gate 22:57 vs 主题 12-07 23:5x）；probe-ld 新抓图 diff 95.6%，而它另有 42 个别的会话未提交的改动",
+        "rule": "visual 判 FAIL 但 baseline.png mtime < ui/theme.tres mtime → 降为 gap，detail 写明两边时间戳与「确认后跑 just visual-update」",
+        "not_a_pass": "降为 gap 不是放行：unverified 仍不算 done，只是不再谎称「截图回归失败」",
+        "test": "T57 三条"
       }
     },
     "hard_gap_prefixes": [

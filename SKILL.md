@@ -513,6 +513,15 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 `ready.png` 并核对 mtime 确实前进；③才跑 `just visual`。重建失败或截图没更新 → **`gap`，不是 `pass`**。
 极简仓没有 `build`/`e2e` recipe 时继续测，但把「无法确认」写进 detail，不假装验过。
 
+**基线比主题还老时，差异不可归因。** 12 仓里 **6 仓基线早于主题**（`dodge-runner` 11-23、
+`hop-runner` 11-24、`probe-ld` 11-26、`zombie-nightwatch` 12-07 17:32、`i-am-rich` 01:39、
+`math-gate` 22:57，而主题都是 12-07 23:5x）。`probe-ld` 新抓图 diff **95.6%**，可它同时有 42 个
+别的会话未提交的改动 —— 这个差异既可能来自主题，也可能来自这十几天里的任何一次改动。
+
+所以 `baseline_is_stale()` 为真且判定 FAIL 时，**降为 `gap`** 并写明两边时间戳 + 「确认画面正确后
+跑 `just visual-update` 重建基线」。降为 gap 不是放行（`unverified` 仍不算 done），只是不再谎称
+「截图回归失败」。
+
 > 锁冲突是环境忙，不是画面结论。2026-12-07 实测：另一会话的 `probe_arm2.gd` 让 mota-preview 的 build 直接 exit 75，
 > 此时 visual/e2e 的输出无论说什么都不能当成「画面变了」。基线文件（`.e2e/baseline.*`）在提交白名单里——
 > 不提交它，「画面稳定」的证据就只活在当前这台机器上。
