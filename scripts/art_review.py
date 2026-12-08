@@ -451,7 +451,10 @@ def ensure_fresh_build(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
             return {"ok": True, "status": "no_build_recipe",
                     "detail": "该仓没有 build recipe，无法确认构建是否包含本次美术产物"}
         tail = [line for line in blob.strip().splitlines() if line.strip()][-2:]
-        return {"ok": False, "status": "failed",
+        # 构建失败 = 这个包根本没有新美术，画面结论无从谈起。
+        # 必须算结构性缺口（→ unverified），否则「构建挂了」会被记成「完成」。
+        # 例外只有锁占用/超时（环境问题，T31 规定不阻塞），上面已经提前返回。
+        return {"ok": False, "status": "failed", "structural": True,
                 "detail": "build 失败（rc=%d）：%s" % (proc.returncode, " / ".join(tail))}
     # 构建完再确认包确实比美术产物新（有的游戏 build 不重打包）
     if build_mtime(game_dir) < art:
@@ -521,7 +524,9 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
         return {"status": "none", "detail": "没有 justfile"}
     fresh = ensure_fresh_build(game_dir, timeout)
     if not fresh["ok"]:
-        return {"status": "gap", "detail": "没测到画面：" + fresh["detail"]}
+        # structural 只跟着「构建真的坏了」走；锁占用/超时仍是环境型，不阻塞
+        return {"status": "gap", "structural": bool(fresh.get("structural")),
+                "detail": "没测到画面：" + fresh["detail"]}
     fresh_note = ""
     if fresh["status"] == "no_build_recipe":
         fresh_note = "；" + fresh["detail"]

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.29.1",
+  "version": "1.30.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -302,6 +302,12 @@
       "verdict": "非硬缺口（不阻塞美术判定、不触发 unverified），但必须出现在缺口里 —— 否则只活在会话记忆里",
       "measured": "4 仓命中：afterlight-survival（421 未跟踪）、mota-preview（1286）、probe-ld（162）、zombie-siege（1150），其中 scripts/ 全部 0 入库",
       "boundary": "不代签：这 4 仓的未跟踪文件是整份游戏，提交哪些属于 Owner/游戏作者的决定；只提交本流水线产物"
+    },
+    "build_failure": {
+      "rule": "构建失败 = 结构性缺口 → unverified，绝不判完成",
+      "why": "构建挂了说明这个包里没有新美术，画面结论无从谈起。全量复查里 stack-runner 因锁竞争构建失败，账本却记成「完成（缺口 1）」",
+      "exception": "锁被占用 / 超时属环境型（T31 规定不阻塞），在 ensure_fresh_build 里提前返回，不带 structural",
+      "test": "T64 五条"
     }
   },
   "derive": {

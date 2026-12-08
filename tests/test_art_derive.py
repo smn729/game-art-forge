@@ -2137,6 +2137,43 @@ def t63_label_outline(tmp):
         got = max(2, min(4, int(round(body * 0.08))))
         check("字号 %d → 描边 %d" % (body, expect), got == expect, "得到 %d" % got)
 
+def t64_build_failure_not_done(tmp):
+    """构建挂了不能算「完成」—— 那个包里没有新美术，画面结论无从谈起。"""
+    print("T64 构建失败不算完成")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t64")
+    for rel in ("design", "ui", "assets/fonts", "scenes"):
+        os.makedirs(os.path.join(root, rel))
+    open(os.path.join(root, "assets/fonts/NotoSansSC-Regular.otf"), "wb").close()
+    for rel, text in (
+        ("game.json", '{"id":"t64","stage":"playable"}'),
+        ("design/art-brief.json",
+         '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},'
+         '"declared_by_kind":{"sprite":["a"]}}}'),
+        ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+        ("ui/theme.tres", '[gd_resource type="Theme"]\n'),
+        ("project.godot", '[gui]\ntheme/custom="res://ui/theme.tres"\n'),
+        ("scenes/main.tscn", '[gd_scene format=3]\n'),
+        ("justfile", 'build:\n\t@false\n'),
+    ):
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    # 构建失败：ensure_fresh_build 应给出 structural=True
+    got = rv.ensure_fresh_build(root, timeout=30)
+    check("构建失败标记为结构性", got.get("structural") is True, str(got))
+    check("构建失败 ok=False", got.get("ok") is False, str(got))
+
+    # 用真的 visual_probe：它内部会调 ensure_fresh_build，构建失败应被判结构性
+    m = rv.measure(root, with_visual=True,
+                   theme_probe=lambda d: (0, ""),
+                   wire_probe=lambda d: {"wired": True})
+    check("缺口写清构建失败",
+          any("build 失败" in g for g in m["gaps"]), str(m["gaps"]))
+    check("不算完成", m["done"] is False, str(m["gaps"]))
+    check("算未验", m["unverified"] is True, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -2145,7 +2182,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained, t63_label_outline):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained, t63_label_outline, t64_build_failure_not_done):
             fn(tmp)
             print()
     if FAILS:
@@ -2153,7 +2190,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（63 组全部通过）")
+    print("RESULT: PASS（64 组全部通过）")
     return 0
 
 
