@@ -282,6 +282,24 @@ UI `bg` 亮度 **0.007**，而它自己的背景主色 `#E9B289` 亮度 **0.51**
 后果（i-am-rich 实测）：取到饱和红 `#B22720` → 压成玫瑰灰 `#805452`（太亮）→ `danger` 被 WCAG
 对比度校正一路压到近黑 `#280000`。修好排序后 panel=`#465273`（中性暗蓝）、danger=`#FF837C`。
 
+### 2.8.4 流水线中间产物不得进导出包
+
+`game-asset-forge` 的批次目录（`assets/_forge-batches/` —— raw/staged/dist 三份同图副本）、
+审图页（`reports/*.html`，最大见过 8.7MB）、生图参考图（`assets/refs/`）、规格
+（`assets/ui/ui-plan.json`）都躺在 `res://` 下，而 `export_presets.cfg` 的 `exclude_filter`
+**默认是空的** —— 它们被原样打进 web 包。
+
+```bash
+python3 scripts/art_forge_cli.py export --game-dir <游戏> --write   # 已并入 all
+```
+
+只增不减：保留各游戏已有过滤项（如 `zombie-nightwatch` 的 `addons/gdUnit4/*,test/*`），
+只把本流水线的 5 项并进去；多 preset 逐段处理；不动 `encryption_exclude_filters`；幂等。
+
+实测包体：`afterlight-survival` **20.0MB → 4.0MB（-80%）**、`stack-runner` **6.4 → 1.0MB（-84%）**、
+`hop-runner` **4.2 → 1.0MB（-77%）**、`zombie-nightwatch` **42.6 → 28.8MB（-32%）**。
+重建后 hop/stack/zombie e2e **8/8 通过**，afterlight 渲染正常。
+
 ### 2.9.0 style_anchor 要把 spec 写了的画风都翻出来
 
 出图模型靠 `style_anchor` 一句约束画风。旧版只读 `name` + `outline`，于是

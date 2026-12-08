@@ -2011,6 +2011,52 @@ def t60_blank_canvas_not_art(tmp):
         fh.write("not json")
     check("坏 JSON 不抛异常", rv.e2e_canvas_blank(root) is False, "")
 
+def t61_export_excludes(tmp):
+    """流水线中间产物不得进导出包；已有过滤项必须保留。"""
+    print("T61 导出过滤")
+    import art_export as ae
+
+    root = os.path.join(tmp, "t61")
+    os.makedirs(root)
+    preset = os.path.join(root, ae.EXPORT_REL)
+
+    # 没有 export_presets.cfg
+    got = ae.ensure_excludes(root)
+    check("缺文件时如实返回 missing", got["status"] == "missing", got["status"])
+
+    # 空过滤（大多数游戏的状态）
+    with open(preset, "w", encoding="utf-8") as fh:
+        fh.write('[preset.0]\nname="Web"\nexclude_filter=""\nencryption_exclude_filters=""\n')
+    text = open(preset, encoding="utf-8").read()
+    new, changed, added = ae.plan_excludes(text)
+    check("空过滤会新增", changed is True and added >= 4, "added=%d" % added)
+    check("加密过滤不被误改",
+          'encryption_exclude_filters=""' in new, "")
+    check("包含 forge 批次目录", "assets/_forge-batches/*" in new, "")
+    check("包含 reports", "reports/*" in new, "")
+
+    # 已有过滤项 + 已含部分流水线项：只补缺的，不动已有的
+    with open(preset, "w", encoding="utf-8") as fh:
+        fh.write('[preset.0]\nexclude_filter="addons/gdUnit4/*, test/*, reports/*"\n')
+    text = open(preset, encoding="utf-8").read()
+    new, changed, added = ae.plan_excludes(text)
+    check("保留已有过滤", "addons/gdUnit4/*" in new and "test/*" in new, new)
+    check("不重复添加已有项", new.count("reports/*") == 1, new)
+    check("只补差额", changed is True and added == len(ae.PIPELINE_EXCLUDES) - 1,
+          "added=%d" % added)
+
+    # 幂等：跑第二次不再变化
+    once = ae.plan_excludes(text)[0]
+    twice, changed2, added2 = ae.plan_excludes(once)
+    check("第二次无变化", changed2 is False and added2 == 0, "")
+    check("第二次字节一致", once == twice, "")
+
+    # 多个 preset（Web / macOS 各一段）都要处理
+    with open(preset, "w", encoding="utf-8") as fh:
+        fh.write('[preset.0]\nexclude_filter=""\n\n[preset.1]\nexclude_filter=""\n')
+    out = ae.plan_excludes(open(preset, encoding="utf-8").read())[0]
+    check("每个 preset 都加上", out.count("assets/_forge-batches/*") == 2, out)
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -2019,7 +2065,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes):
             fn(tmp)
             print()
     if FAILS:
@@ -2027,7 +2073,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（60 组全部通过）")
+    print("RESULT: PASS（61 组全部通过）")
     return 0
 
 

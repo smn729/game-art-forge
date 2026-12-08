@@ -212,6 +212,14 @@ def stage_wire(game_dir: str, write: bool) -> int:
     return rc
 
 
+def stage_export(game_dir: str, write: bool) -> int:
+    """把流水线中间产物排除出导出包（幂等；没有 export_presets.cfg 时不算失败）。"""
+    args = ["--game-dir", game_dir] + (["--write"] if write else [])
+    rc, out = _run("art_export.py", args)
+    _echo("export", 0 if rc in (0, 1) else rc, out)
+    return 0
+
+
 def stage_screen(game_dir: str, write: bool, gate: bool) -> int:
     args = ["--game-dir", game_dir]
     if write:
@@ -372,7 +380,7 @@ def stage_survey(games_dir: str) -> int:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="游戏美术总控（game-art-forge）")
     parser.add_argument("stage", choices=("derive", "spec", "texture", "theme", "gate", "selfcheck",
-                                          "fit", "screen", "wire", "assets", "land", "all", "survey"))
+                                          "fit", "screen", "wire", "export", "assets", "land", "all", "survey"))
     parser.add_argument("--game-dir", default=".")
     parser.add_argument("--games-dir")
     parser.add_argument("--write", action="store_true", help="允许写设计文件")
@@ -415,6 +423,8 @@ def main(argv: list[str]) -> int:
         return stage_selfcheck(game_dir)
     if args.stage == "wire":
         return stage_wire(game_dir, args.write)
+    if args.stage == "export":
+        return stage_export(game_dir, args.write)
     if args.stage == "screen":
         return stage_screen(game_dir, args.write, args.with_gate)
     if args.stage == "fit":
@@ -478,6 +488,9 @@ def main(argv: list[str]) -> int:
         print("[land] 跳过：本仓还没有 forge 产物（assets/_forge-batches/dist/manifest.json 不存在）")
     codes.append(stage_screen(game_dir, args.write, gate=args.write))
     codes.append(stage_wire(game_dir, args.write))
+    # 导出过滤：forge 批次 / 审图页 / 参考图都是 res:// 下的中间产物，
+    # 不排除就会被原样打进 web 包（实测 afterlight 20MB pck 背后还有 23.6MB 垃圾）
+    codes.append(stage_export(game_dir, args.write))
     codes.append(stage_selfcheck(game_dir))
     codes.append(stage_gate(game_dir))
     worst = _worst(*codes)

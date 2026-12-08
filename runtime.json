@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -471,5 +471,13 @@
       "false_alarm": "拿全局 text 令牌去比 accent 会得出「12/12 不可读」的假结论（最低 1.25）。按钮实际用的是 _pick_font_on 的结果，不是 text 令牌。T59 锁的是「按真实按钮底色算」",
       "test": "T59 八条"
     }
+  },
+  "export_filter": {
+    "why": "forge 批次（assets/_forge-batches：raw/staged/dist 三份同图）、审图页（reports/*.html，最大 8.7MB）、生图参考图（assets/refs）、规格（ui-plan.json）都在 res:// 下，而 export_presets.cfg 的 exclude_filter 默认空 —— 它们被原样打进 web 包",
+    "how": "scripts/art_export.py：逐个 exclude_filter= 行合并本流水线的 5 项，保留各游戏已有过滤（如 zombie-nightwatch 的 addons/gdUnit4/*,test/*）；只增不减、幂等",
+    "stage": "art_forge_cli export / 已并入 all",
+    "measured": "afterlight-survival 20.0MB→4.0MB(-80%)、stack-runner 6.4→1.0MB(-84%)、hop-runner 4.2→1.0MB(-77%)、zombie-nightwatch 42.6→28.8MB(-32%)",
+    "safety": "这些路径在 12 个游戏的 scripts/ scenes/ test/ 里零引用；重建后 hop-runner/stack-runner/zombie-nightwatch e2e 8/8 通过，afterlight 渲染正常（3 条交互失败是 skeleton 无玩法）",
+    "test": "T61 十条（保留已有项 / 不重复 / 多 preset / 幂等 / 不动 encryption_exclude_filters）"
   }
 }
