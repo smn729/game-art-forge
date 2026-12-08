@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.28.0",
+  "version": "1.28.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -295,6 +295,13 @@
       "mistake": "我曾据「拆掉主题接线后 e2e 8/8 通过」断定「主题接线让 probe-ld 崩溃」。重复跑同一配置后，未接线也 5 项失败 —— 那次通过是单次偶然",
       "rule": "归因必须重复验证：单次 PASS/FAIL 不足以判定因果，至少同配置连跑 2~3 次",
       "outcome": "probe-ld 的 WASM OOB 崩溃与美术无关（可能来自别的会话未提交的 42 个改动，或构建/环境抖动）"
+    },
+    "reproducibility": {
+      "why": "截图回归这条链是 build → e2e → visual。构建入口没入库，fresh clone 就跑不起来，「截图回归稳定」在版本控制层面不可复现。实测 probe-ld 的 git worktree 里 just 直接报 'no justfile found'",
+      "check": "missing_from_git()：project.godot / justfile / export_presets.cfg / scenes/main.tscn 四个构建入口，逐个查 git ls-files",
+      "verdict": "非硬缺口（不阻塞美术判定、不触发 unverified），但必须出现在缺口里 —— 否则只活在会话记忆里",
+      "measured": "4 仓命中：afterlight-survival（421 未跟踪）、mota-preview（1286）、probe-ld（162）、zombie-siege（1150），其中 scripts/ 全部 0 入库",
+      "boundary": "不代签：这 4 仓的未跟踪文件是整份游戏，提交哪些属于 Owner/游戏作者的决定；只提交本流水线产物"
     }
   },
   "derive": {

@@ -2057,6 +2057,60 @@ def t61_export_excludes(tmp):
     out = ae.plan_excludes(open(preset, encoding="utf-8").read())[0]
     check("每个 preset 都加上", out.count("assets/_forge-batches/*") == 2, out)
 
+def t62_repo_self_contained(tmp):
+    """构建入口没入库时要在缺口里露出来（非硬缺口，不阻塞美术判定）。"""
+    print("T62 仓库自包含检查")
+    import art_review as rv
+    import subprocess
+
+    root = os.path.join(tmp, "t62")
+    for rel in ("design", "ui", "assets/fonts", "scenes"):
+        os.makedirs(os.path.join(root, rel))
+    open(os.path.join(root, "assets/fonts/NotoSansSC-Regular.otf"), "wb").close()
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t62","stage":"playable"}')
+    for rel, text in (
+        ("design/art-brief.json",
+         '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}'),
+        ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+        ("ui/theme.tres", '[gd_resource type="Theme"]\\n'),
+        ("project.godot", '[gui]\\ntheme/custom="res://ui/theme.tres"\\n'),
+        ("scenes/main.tscn", '[gd_scene format=3]\\n'),
+        ("justfile", 'build:\\n\\t@true\\n'),
+        ("export_presets.cfg", 'exclude_filter=""\\n'),
+    ):
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    # 非 git 仓 → 不报（没有版本控制就没有「未入库」这回事）
+    check("非 git 仓不报", rv.missing_from_git(root) == [], str(rv.missing_from_git(root)))
+
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", root, "config", "user.name", "t"], check=True)
+
+    got = rv.missing_from_git(root)
+    check("四个构建入口全报", sorted(got) == sorted(rv.REPRODUCE_FILES), str(got))
+
+    # 只跟踪一部分 → 只报缺的那部分
+    subprocess.run(["git", "-C", root, "add", "project.godot", "justfile"], check=True)
+    got2 = rv.missing_from_git(root)
+    check("只报未入库的", sorted(got2) == sorted(["export_presets.cfg", "scenes/main.tscn"]),
+          str(got2))
+
+    subprocess.run(["git", "-C", root, "add", "export_presets.cfg", "scenes/main.tscn"],
+                   check=True)
+    check("全入库后不报", rv.missing_from_git(root) == [], str(rv.missing_from_git(root)))
+
+    # 缺口文案非硬（不阻塞 done）
+    probes = dict(theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
+    subprocess.run(["git", "-C", root, "rm", "--cached", "--quiet", "justfile"], check=True)
+    m = rv.measure(root, **probes)
+    check("缺口里出现自包含说明",
+          any("不可自包含" in g for g in m["gaps"]), str(m["gaps"]))
+    check("不是硬缺口（仍可 done）", m["done"] is True, str(m["gaps"]))
+    check("不触发 unverified", m["unverified"] is False, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -2065,7 +2119,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained):
             fn(tmp)
             print()
     if FAILS:
@@ -2073,7 +2127,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（61 组全部通过）")
+    print("RESULT: PASS（62 组全部通过）")
     return 0
 
 

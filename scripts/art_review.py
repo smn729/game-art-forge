@@ -364,6 +364,30 @@ def build_mtime(game_dir: str) -> float:
     return _newest_mtime([os.path.join(game_dir, p) for p in BUILD_MARKERS])
 
 
+# 新 clone 后能否把游戏跑起来所需的最少文件（缺一不可）
+REPRODUCE_FILES = ("project.godot", "justfile", "export_presets.cfg", "scenes/main.tscn")
+
+
+def missing_from_git(game_dir: str) -> list:
+    """「磁盘上有、但没入库」的构建入口文件。
+
+    为什么值得报：截图回归这条链是 build → e2e → visual。如果 justfile / 场景没入库，
+    fresh clone 之后根本跑不起来（实测 probe-ld 的 git worktree 里 `just` 直接报
+    `no justfile found`），那么「截图回归稳定」这件事在版本控制层面是不可复现的。
+    这不阻塞美术判定（美术产物本身该入库的已经入库），但必须让人看见。
+    """
+    if _git(game_dir, "rev-parse", "--git-dir")[0] != 0:
+        return []
+    missing = []
+    for rel in REPRODUCE_FILES:
+        if not os.path.exists(os.path.join(game_dir, rel)):
+            continue
+        tracked = _git(game_dir, "ls-files", "--error-unmatch", "--", rel)[0] == 0
+        if not tracked:
+            missing.append(rel)
+    return missing
+
+
 def baseline_is_stale(game_dir: str) -> bool:
     """基线是不是比当前主题还老。
 
@@ -727,6 +751,13 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     elif base == "never":
         gaps.append("截图回归未验（基线从未建立）")
         unverified = True
+
+    # 交付可复现性：构建入口没入库 → 新 clone 跑不起来 → 截图回归无法复现。
+    # 非硬缺口（不阻塞美术判定），但必须出现在缺口里，否则只活在会话记忆里。
+    absent = missing_from_git(game_dir)
+    if absent:
+        gaps.append("仓库不可自包含（%s 未入库）：新 clone 无法构建，截图回归不可复现"
+                    % "、".join(absent))
 
     # 基线比主题还老、且本轮没能给出画面结论（gap）→ 画面这一环就是「没验过」。
     # 不补这一条的话，visual 的 FAIL 被降级成 gap 之后，「截图回归未验」不在

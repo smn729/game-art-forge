@@ -682,6 +682,24 @@ func _update_web_probe(delta: float) -> void:
 （merge 与 stack 的早期版本 sha 完全相同 `95c85736`），而三者视口一个竖屏 360×640、两个横屏 1280×720 ——
 同一张画面不可能同时是这三者。重建后内容区相同度降到 0.0%~2.5%，且竖屏内容宽 720px、横屏铺满 2560px。
 
+### 5.0.0.2 仓库不可自包含要露出来
+
+截图回归这条链是 `build → e2e → visual`。四个构建入口（`project.godot` / `justfile` /
+`export_presets.cfg` / `scenes/main.tscn`）里任何一个没入库，fresh clone 就跑不起来 ——
+「截图回归稳定」在版本控制层面不可复现。
+
+实测最直接的证据：在 `probe-ld` 上用 `git worktree add HEAD` 建干净副本，`just` 直接报
+`no justfile found`。该仓有 1150 个未跟踪文件，`scripts/` 一个都没入库。
+
+`missing_from_git()` 逐个查 `git ls-files`，命中就在缺口里写
+「仓库不可自包含（… 未入库）：新 clone 无法构建，截图回归不可复现」。
+
+**非硬缺口**：不阻塞美术判定、不触发 `unverified`。但**必须出现在缺口里** —— 否则这件事
+只活在当次会话的记忆里，下一轮没人知道。
+
+**不代签**：这些未跟踪文件是整份游戏，提交哪些属于 Owner / 游戏作者的决定；本流水线只提交
+自己产出的东西（见 §5.0.0 提交白名单）。
+
 ### 5.0.1.1 按钮文字色不是 text 令牌
 
 按钮的文字色由 `_pick_font_on(按钮底色)` 在 `bg`/`text` 两个令牌里挑对比度更高的那个 ——
