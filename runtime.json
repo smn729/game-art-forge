@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.24.1",
+  "version": "1.25.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -139,7 +139,7 @@
     "scan": "跳过 `.` 与 `_` 开头的目录（_tools/_ui_kit/_fixture_* 不是游戏）",
     "done_rule": "三件齐 + 主题最新（ui_theme_build --check=0）+ 已接进 project.godot（art_wire.check_wired）+ 截图回归非 FAIL；素材数量只量化不阻塞",
     "commit": {
-      "when": "只在 status=done 时提交",
+      "when": "status ∈ {done, unverified}（unverified 只在闸门通过时产生，差别仅是截图回归没法判）；blocked/error/env_gap 一律不提交",
       "whitelist": [
         "design/art-brief.json",
         "design/ui-spec.json",
@@ -155,7 +155,19 @@
         "assets/asset-manifest.json",
         "整目录 git add"
       ],
-      "no_head": "仓里一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏"
+      "no_head": "仓里一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏",
+      "textures": {
+        "why": "ui/theme.tres 引用 26 张 assets/ui/ui/*.png，但白名单里没有这个目录 —— zombie-siege 的 26 张全部只存在于磁盘，新 clone 后主题引用的贴图全缺失",
+        "how": "按 assets/ui/ui-plan.json 的 components[].artifact + state_artifacts 声明取路径，只收磁盘上真实存在的；不 glob 目录（目录里可能有别人的图，与 assets/sprites 排除同理）",
+        "import_files": "同名 .import 一并收（Godot 4 里它记 uid，应当入库）；被 .gitignore 排除的用 git check-ignore 过滤掉，否则 git add 整条失败",
+        "anchor_note": "panel/progress 的 artifact 是引导锚点（*-normal.png 实际不存在），所以必须按磁盘过滤；真实件在 state_artifacts",
+        "measured": "zombie-siege 声明 28 去重 → 磁盘存在 26 → 收 52 条（26 png + 26 .import）；hop-runner/merge-watermelon 因 .gitignore 排除 *.import 只收 26；dodge-runner 收 52"
+      },
+      "unverified_reason": {
+        "bug": "旧版只在 done 时提交，三个 skeleton 游戏是 unverified → 它们的美术产物永远不会自动入库（zombie-siege 26 张贴图就是这么丢的）",
+        "fix": "抽出 should_commit(status)，done 与 unverified 都提交",
+        "safety": "decide_final_status 里 unverified 只在 gate_status=='done' 时产生，所以「提交」= 闸门已过，不是半成品"
+      }
     },
     "visual": {
       "why": "闸门证明产物合规，证明不了画面；「截图回归稳定」必须由 just visual 给事实",

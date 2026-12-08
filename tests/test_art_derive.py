@@ -1714,6 +1714,73 @@ def t51_visual_carryover(tmp):
     got3 = rv.measure(root, prior_visual={"status": "fail", "detail": "visual.py: FAIL"}, **probes)
     check("旧的 fail 也沿用", got3["visual"]["status"] == "fail", str(got3["visual"]))
 
+def t52_declared_textures(tmp):
+    """贴图按 ui-plan.json 的声明入库，不 glob 目录；别人放的图不许带走。"""
+    print("T52 贴图按声明入库")
+    import art_review as rv
+    import subprocess
+
+    root = os.path.join(tmp, "t52")
+    for rel in ("assets/ui/ui", "design", "ui", "scenes/ui"):
+        os.makedirs(os.path.join(root, rel))
+    open(os.path.join(root, "assets/fonts/.keep"), "w").close() if False else None
+
+    # 计划里声明 2 张贴图（其中 1 张磁盘上不存在），另放 1 张没声明的“别人的图”
+    with open(os.path.join(root, "assets/ui/ui-plan.json"), "w", encoding="utf-8") as fh:
+        json.dump({"components": [
+            {"id": "panel.default",
+             "artifact": "res://assets/ui/ui/panel_default-normal.png",
+             "state_artifacts": {"panel": "res://assets/ui/ui/panel_default-panel.png"}},
+            {"id": "button.primary",
+             "state_artifacts": {"normal": "res://assets/ui/ui/button_primary-normal.png"}},
+        ]}, fh, ensure_ascii=False)
+
+    declared = ["panel_default-panel.png", "button_primary-normal.png"]
+    for name in declared + ["someone-else.png"]:
+        with open(os.path.join(root, "assets/ui/ui", name), "wb") as fh:
+            fh.write(b"\x89PNG")
+    # 只有一张带 .import
+    with open(os.path.join(root, "assets/ui/ui/panel_default-panel.png.import"), "w") as fh:
+        fh.write("[remap]\n")
+
+    got = rv.declared_ui_textures(root)
+    check("只收声明过的 png", sorted(p for p in got if p.endswith(".png")) ==
+          sorted("assets/ui/ui/" + n for n in declared), str(got))
+    check("不存在的声明跳过",
+          "assets/ui/ui/panel_default-normal.png" not in got, str(got))
+    check("收 .import 伴随文件",
+          "assets/ui/ui/panel_default-panel.png.import" in got, str(got))
+    check("别人的图不进清单",
+          "assets/ui/ui/someone-else.png" not in got, str(got))
+
+    # 端到端：commit_art 只暂存声明的两张，别人的那张不进索引
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", root, "config", "user.name", "t"], check=True)
+    with open(os.path.join(root, "ui", "theme.tres"), "w") as fh:
+        fh.write('[gd_resource type="Theme"]\n')
+    note = rv.commit_art(root, "t52")
+    # 提交后 diff --cached 已清空，要看提交内容本身
+    show = subprocess.run(["git", "-C", root, "show", "--name-only", "--pretty=format:", "HEAD"],
+                          capture_output=True, text=True).stdout
+    committed = [line for line in show.splitlines() if line.strip()]
+    check("已提交（返回人话含提交号）", "已提交" in note, note)
+    check("声明的两张贴图进了提交",
+          all("assets/ui/ui/" + n in committed for n in declared), str(committed))
+    check("别人的图没被带走",
+          "assets/ui/ui/someone-else.png" not in committed, str(committed))
+
+def t53_commit_on_unverified(tmp):
+    """unverified（闸门过、截图没法判）必须提交，blocked 不许提交。"""
+    print("T53 unverified 也要提交")
+    import art_review as rv
+
+    check("done 提交", rv.should_commit("done") is True, "")
+    check("unverified 提交", rv.should_commit("unverified") is True, "")
+    check("blocked 不提交", rv.should_commit("blocked") is False, "")
+    check("error 不提交", rv.should_commit("error") is False, "")
+    check("env_gap 不提交", rv.should_commit("env_gap") is False, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1722,7 +1789,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified):
             fn(tmp)
             print()
     if FAILS:
@@ -1730,7 +1797,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（51 组全部通过）")
+    print("RESULT: PASS（53 组全部通过）")
     return 0
 
 

@@ -497,8 +497,18 @@ python3 scripts/art_review.py --games-dir /path/to/games --rounds 5
 - 「完成」= `design/art-brief.json` + `design/ui-spec.json` + `ui/theme.tres` 都在，
   且 `all` 的 rc ∈ {0,10}。素材缺口（无背景贴图、声明了 sprites 但磁盘 0 件）只记不阻塞，
   因为补素材要烧算力，那是人决定的事。
-- 达标才自动提交。**只收本流水线生成的文件**：`design/art-*.json`、`assets/ui/ui-plan.json`、
+- **提交条件**：`status ∈ {done, unverified}`。`unverified` 只在闸门通过时产生（差别仅是
+  截图回归没法判），它的美术产物同样是完整合规的，不提交就只活在产出那台机器上——
+  **zombie-siege 的 26 张 UI 贴图就是这样整批没入库的**，新 clone 后 `theme.tres` 引用的贴图全缺失。
+  `blocked` / `error` / `env_gap` 一律不提交。
+- **只收本流水线生成的文件**：`design/art-*.json`、`assets/ui/ui-plan.json`、
   `ui/theme.*`、`scenes/ui/`；`project.godot` 只在「已被跟踪且 diff 只有 `[gui]`/`theme/custom`」时收。
+- **贴图按声明收，不 glob 目录**：`assets/ui/ui/*.png` 只取 `ui-plan.json` 的
+  `components[].artifact` 与 `state_artifacts` 里写过的路径，且必须在磁盘上真实存在
+  （`panel`/`progress` 的 `artifact` 是引导锚点，实际件在 `state_artifacts`）。
+  同名 `.import` 一并收，被 `.gitignore` 排除的用 `git check-ignore` 过滤掉
+  （`git add` 碰到被忽略的路径会整条失败）。不 glob 的理由与排除 `assets/sprites` 同源：
+  那个目录里可能有别人的图。
   绝不 `git add assets/sprites`——那目录里可能有别人正在改的素材。
   （2026-12-07 实测踩过：整目录 add 把另一个会话未提交的 17 个素材文件一起提交了，已 `git reset` 回退。）
 - 仓库一次提交都没有时，只把这几个美术文件做成首个提交，不 add 整份游戏。

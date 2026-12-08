@@ -526,6 +526,59 @@ ART_FILES = (
 )
 ART_DIRS = ("scenes/ui",)          # 目录内有 .art-forge-generated 标记，整目录都属于本流水线
 PROJECT_FILE = "project.godot"
+UI_PLAN = "assets/ui/ui-plan.json"  # 贴图清单：比目录 glob 精确，只收它声明过的那些
+
+
+def declared_ui_textures(game_dir: str) -> list:
+    """按 ui-plan.json 的声明列出贴图路径（不 glob 目录）。
+
+    为什么要走声明而不是 `assets/ui/ui/`：那个目录里可能有别人的图（同一套后端也可能
+    被手工替换）。只收**计划里写了**的 artifact 与 state_artifacts，多出来的一律不碰——
+    与 assets/sprites 的排除理由同源（2026-12-07 曾把别人 17 个素材一起提交）。
+    声明里有些只是引导锚点（panel/progress 的 -normal 版实际不存在），所以按磁盘过滤。
+    """
+    plan_path = os.path.join(game_dir, UI_PLAN)
+    try:
+        with open(plan_path, "r", encoding="utf-8") as fh:
+            plan = json.load(fh)
+    except (OSError, ValueError):
+        return []
+
+    prefix = "res://"
+    rels = []
+    for comp in plan.get("components") or []:
+        if not isinstance(comp, dict):
+            continue
+        raw = [comp.get("artifact")]
+        raw += list((comp.get("state_artifacts") or {}).values())
+        for value in raw:
+            if not isinstance(value, str) or not value.startswith(prefix):
+                continue
+            rel = value[len(prefix):]
+            if rel not in rels:
+                rels.append(rel)
+
+    out = []
+    for rel in rels:
+        full = os.path.join(game_dir, rel)
+        if not os.path.isfile(full):
+            continue
+        out.append(rel)
+        # .import 是贴图的伴随文件（Godot 4 里它记录 uid，应当入库）。
+        # 但有的仓用 .gitignore 把它排除了，所以下面还要过一遍 gitignore。
+        if os.path.isfile(full + ".import"):
+            out.append(rel + ".import")
+    return out
+
+
+def _not_ignored(game_dir: str, paths: list) -> list:
+    """滤掉被 .gitignore 排除的路径：git add 碰到被忽略的路径会整条失败。"""
+    if not paths:
+        return []
+    proc = subprocess.run(["git", "-C", game_dir, "check-ignore", "--stdin"],
+                          input="\n".join(paths), capture_output=True, text=True)
+    ignored = {line.strip() for line in (proc.stdout or "").splitlines() if line.strip()}
+    return [p for p in paths if p not in ignored]
 
 
 def _git(game_dir: str, *args: str) -> tuple:
@@ -580,6 +633,10 @@ def commit_art(game_dir: str, game_id: str) -> str:
 
     paths = [p for p in ART_FILES if os.path.exists(os.path.join(game_dir, p))]
     paths += [d for d in ART_DIRS if os.path.isdir(os.path.join(game_dir, d))]
+    # 贴图：只收 ui-plan.json 声明过、且真实存在的（zombie-siege 26 张曾整批漏交，
+    # 导致新 clone 后 theme.tres 引用的贴图全缺失）
+    textures = _not_ignored(game_dir, declared_ui_textures(game_dir))
+    paths += textures
     notes = []
     if not paths and not os.path.exists(os.path.join(game_dir, PROJECT_FILE)):
         return "未提交：没有美术产物"
@@ -663,6 +720,17 @@ def pick_next(state: dict, games: list, force: bool, only: str | None,
     return candidates[0][4]
 
 
+def should_commit(status: str) -> bool:
+    """哪些状态值得自动提交美术产物。
+
+    `done`     —— 全部达标。
+    `unverified` —— 闸门过了但截图回归没法判（skeleton 玩法未实现 / 基线从未建立）。
+                    美术本身是完整且合规的，必须入库，否则只活在产出那台机器上。
+    `blocked` / `error` / `env_gap` —— 不提交：那是「做坏了」或「没跑成」。
+    """
+    return status in ("done", "unverified")
+
+
 def decide_final_status(gate_status: str, after_done: bool,
                         unverified: bool = False) -> str:
     """闸门过了不等于达标：截图回归失败/差件时降为 blocked。
@@ -731,10 +799,13 @@ def run_round(games_dir: str, state: dict, force: bool, only: str | None,
     }
     status = decide_final_status(status, after["done"], after.get("unverified", False))
     record["status"] = status
-    if status != "done":
+    if not should_commit(status):
         record["blocked_reason"] = "\n".join(result["tail"][-6:])
     else:
-        # 达标才提交：没跑通就提交一堆半成品，等于把闸门的信任透支掉。
+        # 只有闸门过了才提交：没跑通就提交一堆半成品，等于把闸门的信任透支掉。
+        # `unverified` 也算过闸（decide_final_status 里它只在 gate_status=="done" 时产生），
+        # 差别只是「截图回归还没法判」。不提交的话这些游戏的美术只活在磁盘上——
+        # zombie-siege 的 26 张贴图就是这样没入库的，新 clone 后主题引用全缺失。
         note = commit_art(target["dir"], target["id"])
         record["commit"] = note
         print("  " + note)
