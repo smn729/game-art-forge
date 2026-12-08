@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.28.1",
+  "version": "1.29.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -486,5 +486,11 @@
     "measured": "afterlight-survival 20.0MB→4.0MB(-80%)、stack-runner 6.4→1.0MB(-84%)、hop-runner 4.2→1.0MB(-77%)、zombie-nightwatch 42.6→28.8MB(-32%)",
     "safety": "这些路径在 12 个游戏的 scripts/ scenes/ test/ 里零引用；重建后 hop-runner/stack-runner/zombie-nightwatch e2e 8/8 通过，afterlight 渲染正常（3 条交互失败是 skeleton 无玩法）",
     "test": "T61 十条（保留已有项 / 不重复 / 多 preset / 幂等 / 不动 encryption_exclude_filters）"
+  },
+  "acceptance": {
+    "tests": "test_art_derive 63 组 + pytest 12 passed",
+    "legibility_gate": "text/outline >= 4.5 AND max(text/backdrop, outline/backdrop) >= 3.0，backdrop 取游戏自己背景图的主色",
+    "why": "只算 text 对 bg 令牌会漏掉真实问题：hop-runner 白字压近白背景 1.04、probe-ld 1.33、merge-watermelon 1.53，令牌对全达标但 HUD 读不出来",
+    "not_judged": "画风统一/像不像/好不好看 —— 只能人工在审图页判，不写进闸门"
   }
 }

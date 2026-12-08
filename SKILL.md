@@ -806,12 +806,34 @@ tests/
 
 ## 8. 验收
 
+### 8.1 技能自身
+
 ```bash
 cd ~/.agents/skills/game-art-forge
-python3 tests/test_art_derive.py        # 期望 RESULT: PASS（15 组）
+python3 tests/test_art_derive.py        # 期望 RESULT: PASS（63 组）
 python3 -m pytest tests/ -q             # 期望 12 passed
 
 # 真项目端到端（幂等：连跑两轮 spec sha 必须一致）
 python3 scripts/art_forge_cli.py all --game-dir /path/to/game --write
 python3 scripts/art_forge_cli.py all --game-dir /path/to/game --write
+
+# 全量账本
+python3 scripts/art_review.py --games-dir <games> --status
 ```
+
+### 8.2 美术能不能用：三类硬指标 + 一条明确不判的
+
+自动化只判**工程事实**，「好不好看」永远要人看。可判的三类：
+
+| 指标 | 判据 | 为什么 |
+|---|---|---|
+| 文字可读 | `text/outline ≥ 4.5` **且** `max(text/背景, outline/背景) ≥ 3.0` | 背景是游戏自己的美术图，不是主题的 bg 令牌 |
+| 素材齐全 | 声明清单 ⊂ 磁盘 | 声明了不落地等于没做 |
+| 导出纯净 | pck 不含 `reports/`、`_forge-batches/`、`refs/` | 中间产物会让 web 包膨胀数倍 |
+
+**文字可读那条最容易判错。** 只算「text 对 bg 令牌」会漏掉真正的问题 ——
+实测 hop-runner 白字压近白背景 1.04、probe-ld 1.33、merge-watermelon 1.53，
+四个游戏的 HUD 根本读不出来，而令牌对的对比度全是达标的。
+必须拿**游戏自己背景图的主色**去比，`outline` 作为背板参与判定。
+
+**不判的**：画风是否统一、像不像、好不好看。这些只能在审图页看，别写进闸门假装能判。
