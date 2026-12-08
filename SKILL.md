@@ -519,8 +519,21 @@ python3 $SK/scripts/art_review.py --games-dir ... --only <game>          # 只�
 别的会话未提交的改动 —— 这个差异既可能来自主题，也可能来自这十几天里的任何一次改动。
 
 所以 `baseline_is_stale()` 为真且判定 FAIL 时，**降为 `gap`** 并写明两边时间戳 + 「确认画面正确后
-跑 `just visual-update` 重建基线」。降为 gap 不是放行（`unverified` 仍不算 done），只是不再谎称
-「截图回归失败」。
+跑 `just visual-update` 重建基线」。
+
+**gap 要分两类**，不能一视同仁：
+
+| 类型 | 例子 | 记 | 算达标吗 |
+|---|---|---|---|
+| 结构性 | 基线过期、差异无法归因 | `unverified` + 缺口 | **不算**——修好基线之前永远给不出结论 |
+| 环境型 | Godot 锁被占、本轮没测到 | `gap` + 缺口 | 算——下一轮会自己好 |
+
+不区分的话，要么让账本随环境抖动（把锁冲突算成未验），要么把「永远验不了」冒充成通过
+（probe-ld 降级后一度被判 `done`）。
+
+**已知的画面结论不因快路径消失**：`fail`/`gap` 是事实，无论本轮带不带 `--with-visual` 都必须留在
+缺口里。只有 `status == "skip"` 才表示「从没测过」。旧版只在 `with_visual` 时加缺口，于是
+`--status` 会把记录里已知的「截图回归失败」丢掉，`done` 反而算成 True。
 
 > 锁冲突是环境忙，不是画面结论。2026-12-07 实测：另一会话的 `probe_arm2.gd` 让 mota-preview 的 build 直接 exit 75，
 > 此时 visual/e2e 的输出无论说什么都不能当成「画面变了」。基线文件（`.e2e/baseline.*`）在提交白名单里——

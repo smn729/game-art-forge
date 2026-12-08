@@ -505,6 +505,9 @@ def visual_probe(game_dir: str, timeout: int = VISUAL_TIMEOUT) -> dict:
     # 基线比主题还老 → 差异无法归因，降为 gap（不判 FAIL、也不判 PASS 冒充结论）
     if info["status"] == "fail" and baseline_is_stale(game_dir):
         info["status"] = "gap"
+        # 结构性 gap：不是「这轮没测到」（锁被占那种会自己好），而是「这条链路
+        # 在修好基线之前永远给不出结论」。两者用 structural 区分，不能一视同仁。
+        info["structural"] = True
         info["detail"] = ("基线早于当前主题（baseline %s < theme %s），差异无法归因："
                           "可能是主题改动，也可能是这期间别人改了游戏。"
                           "确认画面正确后跑 just visual-update 重建基线。原始结论：%s"
@@ -628,9 +631,13 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
         visual["carried_over"] = True
     else:
         visual = {"status": "skip", "detail": "未检查"}
-    if with_visual and visual["status"] == "fail":
+    # 只有 status=="skip" 才是「本轮没测到也不曾测过」。fail/gap 是**已知事实**，
+    # 无论本轮测没测都必须留在缺口里 —— 旧版只在 with_visual 时加入，
+    # 于是快路径（--status / --rounds 不带 --with-visual）会把已知的
+    # 「截图回归失败」悄悄丢掉，`done` 反而算成 True（2026-12-08 实测）。
+    if visual["status"] == "fail":
         gaps.append("截图回归失败：%s" % visual["detail"])
-    elif with_visual and visual["status"] == "gap":
+    elif visual["status"] == "gap":
         gaps.append("截图回归未验：%s" % visual["detail"])
 
     # 「缺 xxx」是硬缺口；截图回归失败也是硬缺口（画面真的变了）。
@@ -664,6 +671,16 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
             unverified = True
     elif base == "never":
         gaps.append("截图回归未验（基线从未建立）")
+        unverified = True
+
+    # 基线比主题还老、且本轮没能给出画面结论（gap）→ 画面这一环就是「没验过」。
+    # 不补这一条的话，visual 的 FAIL 被降级成 gap 之后，「截图回归未验」不在
+    # HARD_PREFIXES 里，`done` 会算成 True —— 账本于是写 done，而截图从没验过
+    # （probe-ld 实测：降级后立刻被判「完成」）。
+    # 只有**结构性** gap（基线过期 / 无法归因）才升级为未验。
+    # 环境型 gap（Godot 锁被占、本轮没测到）按既有策略不阻塞 —— 下一轮会自己好，
+    # 把它算成未验只会让账本随环境抖动（T31 锁的就是这条策略）。
+    if visual.get("status") == "gap" and visual.get("structural"):
         unverified = True
     done = not any(is_hard_gap(g) for g in gaps) and not unverified
     return {"gaps": gaps, "counts": counts, "visual": visual, "done": done,

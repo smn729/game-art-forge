@@ -1908,6 +1908,56 @@ def t57_stale_baseline(tmp):
     os.remove(base)
     check("无基线文件不算过期", rv.baseline_is_stale(root) is False, "")
 
+def t58_known_visual_survives_fastpath(tmp):
+    """快路径（不跑 visual）也必须保留已知的失败/未验，不能算 done。"""
+    print("T58 已知画面结论不因快路径消失")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t58")
+    os.makedirs(os.path.join(root, "design"))
+    os.makedirs(os.path.join(root, "ui"))
+    os.makedirs(os.path.join(root, "assets/fonts"))
+    open(os.path.join(root, "assets/fonts/NotoSansSC-Regular.otf"), "wb").close()
+    with open(os.path.join(root, "game.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"id":"t58","stage":"playable"}')
+    for rel, text in (
+        ("design/art-brief.json",
+         '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},"declared_by_kind":{"sprite":["a"]}}}'),
+        ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+        ("ui/theme.tres", '[gd_resource type="Theme"]\\n'),
+    ):
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    with open(os.path.join(root, "project.godot"), "w", encoding="utf-8") as fh:
+        fh.write('[gui]\\ntheme/custom="res://ui/theme.tres"\\n')
+    probes = dict(theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
+
+    failed = rv.measure(root, prior_visual={"status": "fail", "detail": "grid=95.6%"},
+                        **probes)
+    check("历史 fail 仍记硬缺口",
+          any(g.startswith("截图回归失败") for g in failed["gaps"]), str(failed["gaps"]))
+    check("历史 fail 不算达标", failed["done"] is False, "")
+
+    gap = rv.measure(root, prior_visual={"status": "gap", "structural": True,
+                                        "detail": "基线早于主题"}, **probes)
+    check("历史 gap 记未验", any("截图回归未验" in g for g in gap["gaps"]),
+          str(gap["gaps"]))
+    check("历史 gap 不算达标", gap["done"] is False, "")
+    check("历史 gap 归入 unverified", gap["unverified"] is True, "")
+
+    passed = rv.measure(root, prior_visual={"status": "pass", "detail": "grid=0.0%"},
+                        **probes)
+    check("历史 pass 仍算达标", passed["done"] is True, str(passed["gaps"]))
+
+    nothing = rv.measure(root, **probes)
+    check("从没测过不阻塞", nothing["done"] is True, str(nothing["gaps"]))
+
+    # 环境型 gap（锁被占）不阻塞 —— 下一轮会自己好，算未验只会让账本随环境抖动
+    transient = rv.measure(root, prior_visual={"status": "gap", "detail": "锁被占用"},
+                           **probes)
+    check("环境型 gap 不阻塞", transient["done"] is True, str(transient["gaps"]))
+    check("环境型 gap 不标未验", transient["unverified"] is False, "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -1916,7 +1966,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath):
             fn(tmp)
             print()
     if FAILS:
@@ -1924,7 +1974,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（57 组全部通过）")
+    print("RESULT: PASS（58 组全部通过）")
     return 0
 
 

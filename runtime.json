@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.26.1",
+  "version": "1.26.2",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -193,6 +193,11 @@
         "rule": "visual 判 FAIL 但 baseline.png mtime < ui/theme.tres mtime → 降为 gap，detail 写明两边时间戳与「确认后跑 just visual-update」",
         "not_a_pass": "降为 gap 不是放行：unverified 仍不算 done，只是不再谎称「截图回归失败」",
         "test": "T57 三条"
+      },
+      "gap_kinds": {
+        "structural": "基线过期 / 无法归因 —— 修好基线前永远给不出结论，升级为 unverified（不算 done）",
+        "transient": "Godot 锁被占 / 本轮没测到 —— 下一轮会自己好，按既有策略不阻塞（T31 锁的就是这条）",
+        "why_split": "不区分的话，要么让账本随环境抖动（把锁冲突算成未验），要么把「永远验不了」冒充成通过（probe-ld 降级后一度被判 done）"
       }
     },
     "hard_gap_prefixes": [
@@ -273,6 +278,11 @@
       "fix": "measure(prior_visual=...)：当前没测时沿用上一次的实测结论（pass/fail 都沿用），带 carried_over 标记",
       "status_cmd": "--status 不再重跑 just visual（12 个游戏要十分钟），直接沿用账本结论；实测 2.1s",
       "why_not": "「这一轮没测」不等于「没验过」；把没测当未验会让所有跑过 --with-visual 的结果白费"
+    },
+    "gap_visibility": {
+      "bug": "缺口只在 with_visual=True 时加入 gaps，于是快路径（--status / --rounds 不带 --with-visual）会把记录里已知的「截图回归失败」丢掉，done 反而算 True",
+      "fix": "fail/gap 是已知事实，无论本轮测没测都留在缺口里；只有 status==skip 才表示「从没测过」",
+      "test": "T58 九条"
     }
   },
   "derive": {
