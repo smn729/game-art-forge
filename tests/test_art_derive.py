@@ -2174,6 +2174,63 @@ def t64_build_failure_not_done(tmp):
     check("不算完成", m["done"] is False, str(m["gaps"]))
     check("算未验", m["unverified"] is True, "")
 
+def t65_gap_severity_explicit(tmp):
+    """缺口的严重性在产生时决定，不从文案里猜。
+
+    回归的是这个坑：硬缺口的 detail 里可能夹带一句软说明
+    （「截图回归失败：…；该仓没有 build recipe…」），靠子串匹配会把整条判成软，
+    于是「截图回归失败」被放行成 done。
+    """
+    print("T65 缺口严重性显式化")
+    import art_review as rv
+
+    root = os.path.join(tmp, "t65")
+    for rel in ("design", "ui", "assets/fonts", "scenes"):
+        os.makedirs(os.path.join(root, rel))
+    open(os.path.join(root, "assets/fonts/NotoSansSC-Regular.otf"), "wb").close()
+    for rel, text in (
+        ("game.json", '{"id":"t65","stage":"playable"}'),
+        ("design/art-brief.json",
+         '{"schema_version":1,"assets":{"counts":{"sprites":1,"backgrounds":1,"ui":0,"declared":1},'
+         '"declared_by_kind":{"sprite":["a"]}}}'),
+        ("design/ui-spec.json", '{"schema_version":1,"components":[]}'),
+        ("ui/theme.tres", '[gd_resource type="Theme"]\n'),
+        ("project.godot", '[gui]\ntheme/custom="res://ui/theme.tres"\n'),
+        ("scenes/main.tscn", '[gd_scene format=3]\n'),
+    ):
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    probes = dict(theme_probe=lambda d: (0, ""), wire_probe=lambda d: {"wired": True})
+
+    # 软说明混在硬缺口里：仍是硬
+    with open(os.path.join(root, "justfile"), "w", encoding="utf-8") as fh:
+        fh.write('visual:\n\t@echo "visual.py: FAIL  grid=9.0%"\n')
+    m = rv.measure(root, with_visual=True, **probes)
+    gap = next((g for g in m["gaps"] if g.startswith("截图回归失败")), "")
+    check("硬缺口存在", gap != "", str(m["gaps"]))
+    idx = m["gaps"].index(gap)
+    check("硬缺口标为硬", m["hard"][idx] is True, str(list(zip(m["gaps"], m["hard"]))))
+    check("不算完成", m["done"] is False, str(m["gaps"]))
+
+    # 环境型未验（非 structural）不阻塞
+    m2 = rv.measure(root, prior_visual={"status": "gap", "detail": "Godot 单实例锁被占用（另一个会话在跑）"},
+                    **probes)
+    idx2 = next(i for i, g in enumerate(m2["gaps"]) if g.startswith("截图回归未验"))
+    check("环境型未验标为软", m2["hard"][idx2] is False, str(list(zip(m2["gaps"], m2["hard"]))))
+    check("环境型不阻塞完成", m2["done"] is True, str(m2["gaps"]))
+
+    # 结构性未验（基线过期）阻塞
+    m3 = rv.measure(root, prior_visual={"status": "gap", "structural": True,
+                                        "detail": "基线比主题还老"}, **probes)
+    idx3 = next(i for i, g in enumerate(m3["gaps"]) if g.startswith("截图回归未验"))
+    check("结构性未验标为硬", m3["hard"][idx3] is True, "")
+    check("结构性未验算未验", m3["unverified"] is True, "")
+    check("结构性未验不算完成", m3["done"] is False, "")
+
+    # hard 与 gaps 必须等长
+    check("两个列表等长", len(m["hard"]) == len(m["gaps"]), "")
+
 def main() -> int:
     print("game-art-forge 推导层回归\n")
     with tempfile.TemporaryDirectory(prefix="artforge-tests-") as tmp:
@@ -2182,7 +2239,7 @@ def main() -> int:
                    t11_scan, t12_no_art, t13_state, t14_measure, t15_classify,
                    t16_kind_map, t17_missing_only, t18_dispatch_ready,
                    t19_screens, t20_tscn, t21_screen_gate, t22_wire, t23_engine, t24_godot_sh_guard, t25_land,
-                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained, t63_label_outline, t64_build_failure_not_done):
+                   t26_review, t27_derived_background, t28_adopted_assets, t29_asset_gaps, t30_display_size, t31_visual_gate, t32_final_status, t33_lock_reason, t34_measure_hardens, t35_textured_backend, t36_backend_sticky, t37_stage_split, t38_baseline_twins, t39_spec_desc, t40_not_image_kinds, t41_undersized_assets, t42_resize_and_blueprint, t43_blueprint_longest, t44_font_audio_ready, t45_texture_material, t46_style_anchor, t47_font_precheck, t48_game_meta_to_brief, t49_skeleton_ui_complete, t50_batch_rotation, t51_visual_carryover, t52_declared_textures, t53_commit_on_unverified, t54_panel_picks_neutral, t55_palette_from_assets, t56_build_chain, t57_stale_baseline, t58_known_visual_survives_fastpath, t59_button_label_legible, t60_blank_canvas_not_art, t61_export_excludes, t62_repo_self_contained, t63_label_outline, t64_build_failure_not_done, t65_gap_severity_explicit):
             fn(tmp)
             print()
     if FAILS:
@@ -2190,7 +2247,7 @@ def main() -> int:
         for item in FAILS:
             print("  - " + item)
         return 30
-    print("RESULT: PASS（64 组全部通过）")
+    print("RESULT: PASS（65 组全部通过）")
     return 0
 
 

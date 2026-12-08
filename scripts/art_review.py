@@ -56,8 +56,22 @@ STATE_SCHEMA = 1
 VISUAL_TIMEOUT = 420
 
 # 「做完」的硬缺口前缀：出现这些就算没达标（素材缺口只是量化，不阻塞）
+# 软缺口：明确「不阻塞完成」的那几类。**白名单**，不是黑名单。
+# 教训（连续三轮）：原先只有 HARD_PREFIXES 黑名单，任何新缺口文案只要不匹配前缀，
+# 就被静默当成软缺口放行 —— 于是「空白画面」「构建失败」都被记成过「完成」。
+# 现在反过来：只有列在这里的才算软，其余一律按硬处理（fail-safe）。
+SOFT_PREFIXES = (
+    "无背景贴图",                     # 没有背景图，代码画的底也合法（只记量化，不阻塞）
+    "截图回归未验（stage=skeleton",   # 玩法没写，等逻辑补齐再建基线
+    "截图回归未验（基线从未建立）",     # 还没建基线
+    "仓库不可自包含",                 # 交付风险，不是美术缺陷
+    "Godot 单实例锁被占用",           # 环境问题（T31 规定不阻塞）
+    "build 超时",                     # 环境问题
+    "该仓没有 build recipe",           # 极简仓/测试夹具
+)
+
 HARD_PREFIXES = ("缺 ", "截图回归失败", "theme.tres 过期", "主题没接进",
-                 "基线图与")
+                 "基线图与", "截图回归未验：", "素材像素小于声明")
 
 BRIEF_REL = os.path.join("design", "art-brief.json")
 SPEC_REL = os.path.join("design", "ui-spec.json")
@@ -609,10 +623,17 @@ def _stamp(path: str) -> str:
 
 
 def is_hard_gap(gap: str) -> bool:
-    for prefix in HARD_PREFIXES:
-        if gap.startswith(prefix):
-            return True
-    return False
+    """软缺口走白名单；**没登记的缺口一律按硬处理**。
+
+    方向很重要：判错的代价不对称 —— 把硬缺口当软，会谎报「完成」（已发生三次）；
+    把软缺口当硬，只会多验一次。所以默认从严。
+    """
+    # 用「包含」而不是「开头」：软缺口常常嵌在容器文案里，
+    # 例如「截图回归未验：Godot 单实例锁被占用…」。白名单条目本身够具体，子串匹配安全。
+    for token in SOFT_PREFIXES:
+        if token in gap:
+            return False
+    return True
 
 
 def theme_gap(rc: int, text: str) -> str:
@@ -666,12 +687,23 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     theme_probe = theme_probe or theme_check
     wire_probe = wire_probe or wire_check
     gaps = []
+    hard_flags = []      # 与 gaps 一一对应：这条缺口是否阻塞「完成」
+
+    def add_gap(text: str, hard: bool = True) -> None:
+        """严重性在**产生缺口的这一刻**决定，事后不再从文案里猜。
+
+        为什么要这样：原先 `done` 靠 `is_hard_gap()` 匹配中文前缀，
+        任何新缺口文案只要不匹配就被静默当软缺口放行 —— 于是「空白画面」
+        「构建失败」都曾被记成过「完成」（2026-12-08 连续踩三次）。
+        """
+        gaps.append(text)
+        hard_flags.append(bool(hard))
     if not os.path.isfile(os.path.join(game_dir, BRIEF_REL)):
-        gaps.append("缺 art-brief.json")
+        add_gap("缺 art-brief.json")
     if not os.path.isfile(os.path.join(game_dir, SPEC_REL)):
-        gaps.append("缺 ui-spec.json")
+        add_gap("缺 ui-spec.json")
     if not os.path.isfile(os.path.join(game_dir, THEME_REL)):
-        gaps.append("缺 theme.tres")
+        add_gap("缺 theme.tres")
 
     counts = {"sprites": 0, "backgrounds": 0, "ui": 0, "declared": 0}
     brief_doc = {}
@@ -686,25 +718,27 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
             # 素材缺口也记账，但**不**因此判游戏未完成——补素材要烧算力，
             # 属于人决定的事；这里只把差距量化出来给人看。
             # asset_gaps 已经含「无背景贴图」，这里不再单独判，否则缺口重复计数
-            gaps.extend(asset_gaps(counts, (brief.get("assets") or {}).get("declared_by_kind") or {}))
+            # 素材缺口只量化，不阻塞（补素材要烧算力，属于人决定的事）
+            for item in asset_gaps(counts, (brief.get("assets") or {}).get("declared_by_kind") or {}):
+                add_gap(item, hard=False)
     except (ValueError, KeyError, OSError):
-        gaps.append("derive 失败")
+        add_gap("derive 失败")
 
     # 主题是不是最新、有没有接进工程 —— 两件都便宜（纯读文件），但都能让
     # 「done」变成假结论：主题过期 = 吃旧样式，没接线 = 主题根本没生效。
     undersized = declared_size_problems(game_dir, brief_doc) if brief_doc else []
     if undersized:
         worst = min(undersized, key=lambda item: item["ratio"])
-        gaps.append("素材像素小于声明（%d 件，最严重 %s 需放大 %.1fx）"
-                    % (len(undersized), worst["id"], 1.0 / worst["ratio"]))
+        add_gap("素材像素小于声明（%d 件，最严重 %s 需放大 %.1fx）"
+                % (len(undersized), worst["id"], 1.0 / worst["ratio"]))
 
     rc, text = theme_probe(game_dir)
     reason = theme_gap(rc, text)
     if reason:
-        gaps.append(reason)
+        add_gap(reason)
     reason = wire_gap(wire_probe(game_dir))
     if reason:
-        gaps.append(reason)
+        add_gap(reason)
 
     if with_visual:
         visual = visual_probe(game_dir)
@@ -720,9 +754,11 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     # 于是快路径（--status / --rounds 不带 --with-visual）会把已知的
     # 「截图回归失败」悄悄丢掉，`done` 反而算成 True（2026-12-08 实测）。
     if visual["status"] == "fail":
-        gaps.append("截图回归失败：%s" % visual["detail"])
+        add_gap("截图回归失败：%s" % visual["detail"])
     elif visual["status"] == "gap":
-        gaps.append("截图回归未验：%s" % visual["detail"])
+        # 结构性（基线过期/构建失败/画面不可用）阻塞；环境型（锁被占/超时）不阻塞
+        add_gap("截图回归未验：%s" % visual["detail"],
+                hard=bool(visual.get("structural")))
 
     # 「缺 xxx」是硬缺口；截图回归失败也是硬缺口（画面真的变了）。
     stage = read_stage(game_dir)
@@ -733,7 +769,7 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
         # 2026-12-08 实测：merge-watermelon / neon-breaker / stack-runner 三仓
         # 的 baseline.png 两两 97.7%~99.6% 相同（sha 完全相同的那一对已能复现），
         # 而三者视口一个竖屏两个横屏 —— 拿它做截图回归只会得出假结论。
-        gaps.append("基线图与 %s 雷同（疑似跨游戏污染）" % twin_of)
+        add_gap("基线图与 %s 雷同（疑似跨游戏污染）" % twin_of)
         unverified = True
     if stage in SKELETON_STAGES:
         # skeleton 是脚手架，玩法还没写，交互检查必然零变化（e2e 恒 4 pass / 3 fail）。
@@ -748,21 +784,24 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
         else:
             # 先把 visual 自己加的那条去掉，换成 skeleton 专用说法 —— 否则
             # 同一件事会报两遍（实测：GAP 一条 + stage 一条，看着像两个问题）。
-            gaps = [g for g in gaps
+            keep = [(g, h) for g, h in zip(gaps, hard_flags)
                     if not g.startswith("截图回归失败")
                     and not g.startswith("截图回归未验")]
-            gaps.append("截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）")
+            gaps = [g for g, _h in keep]
+            hard_flags = [h for _g, h in keep]
+            add_gap("截图回归未验（stage=skeleton，玩法未实现，等逻辑补齐后建基线）",
+                    hard=False)
             unverified = True
     elif base == "never":
-        gaps.append("截图回归未验（基线从未建立）")
+        add_gap("截图回归未验（基线从未建立）", hard=False)
         unverified = True
 
     # 交付可复现性：构建入口没入库 → 新 clone 跑不起来 → 截图回归无法复现。
     # 非硬缺口（不阻塞美术判定），但必须出现在缺口里，否则只活在会话记忆里。
     absent = missing_from_git(game_dir)
     if absent:
-        gaps.append("仓库不可自包含（%s 未入库）：新 clone 无法构建，截图回归不可复现"
-                    % "、".join(absent))
+        add_gap("仓库不可自包含（%s 未入库）：新 clone 无法构建，截图回归不可复现"
+                % "、".join(absent), hard=False)
 
     # 基线比主题还老、且本轮没能给出画面结论（gap）→ 画面这一环就是「没验过」。
     # 不补这一条的话，visual 的 FAIL 被降级成 gap 之后，「截图回归未验」不在
@@ -773,9 +812,9 @@ def measure(game_dir: str, with_visual: bool = False, theme_probe=None, wire_pro
     # 把它算成未验只会让账本随环境抖动（T31 锁的就是这条策略）。
     if visual.get("status") == "gap" and visual.get("structural"):
         unverified = True
-    done = not any(is_hard_gap(g) for g in gaps) and not unverified
-    return {"gaps": gaps, "counts": counts, "visual": visual, "done": done,
-            "stage": stage, "baseline": base, "unverified": unverified}
+    done = not any(hard_flags) and not unverified
+    return {"gaps": gaps, "hard": hard_flags, "counts": counts, "visual": visual,
+            "done": done, "stage": stage, "baseline": base, "unverified": unverified}
 
 
 # --- 一轮 ------------------------------------------------------------------
