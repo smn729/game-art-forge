@@ -837,3 +837,79 @@ python3 scripts/art_review.py --games-dir <games> --status
 必须拿**游戏自己背景图的主色**去比，`outline` 作为背板参与判定。
 
 **不判的**：画风是否统一、像不像、好不好看。这些只能在审图页看，别写进闸门假装能判。
+
+## 6. 硬规定：分辨率归一、阶段留档、基准动作完整周期
+
+### 6.1 输入分辨率归一（所有 ComfyUI 工作流）
+- 参考图与视频进模型前必须在工作流内归一，禁止原始大图（如 1720² 设计图）或过小图直喂。
+- 参考图：ResizeImageMaskNode，按短边 512、双边对齐 32 归一（如 512x928），crop center 保比例。
+- 视频：SCAIL 用 FitVideo 512p（短边 512）；其它视频输入同理先归一再进模型。
+- 归一是非破坏步骤：素材归档保留原分辨率母带，工作流内缩放不改归档文件。
+
+### 6.2 阶段留档（每个素材的资源）
+- 每个素材在工程目录建 asset_archive/<slug>/，按阶段分目录：01_design / 02_orbit_views / 03_guides / 04_scail_outputs / 05_matte_frames / 06_sprite_preview / tools / workflows，并写 MANIFEST.md（来源、参数、校验值）。
+- /tmp 不是归档；阶段产物先入档再进下一阶段。新增动作/场景沿用同一素材目录追加，不另起炉灶。
+
+### 6.3 3D基准动作视频：完整周期与固化参数
+- 帧映射必须按循环长度取模 src=fs+(i%loop_len)，禁止依赖动作外推（实测外推保持末帧不动）。
+- 母带渲 2 个完整循环；进生成模型的输入截取恰好 1 个完整循环；验收：循环重复帧像素差 <0.5、第二圈与周期内帧差 >0 且接缝步差正常。
+- 固化光照框架（女魔法师跑步 v4 已批准）：Cycles GPU；世界 LightPath（相机纯绿、漫射灰 0.85 强度 0.9）+ SUN 直射 0.7/12 度；无点光源；材质纯漫反射（roughness 1、specular 0）。逐素材数值记入其 03_guides/GUIDE_SPEC.md。
+
+### 6.4 抠图（动态精灵）
+- 默认 BiRefNet-HR（MIT）语义抠图 + refine_foreground 开；RMBG-2.0（CC BY-NC）仅内部测试。
+- 禁止按颜色距离抠图（银发等近背景色主体会缺损）；只出 alpha，不缩放、不对齐、不改帧尺寸。
+
+### 6.5 基础动作视频：带模型材质 + 直射光对齐镜头（2026-12-10 Owner 定）
+- 基础动作（guide）视频必须保留模型原有材质与纹理渲染，禁止素体/粘土覆盖（clay override 自本条起废止于新基准视频；旧归档粘土版保留作历史对照，文件名加 `_clay` 后缀）。
+- 直射光（SUN）方向固定沿相机光轴：从镜头朝向被摄模型直射（SUN 旋转与相机一致，正面照明）；漫射与 SUN 的强度/角度保持冻结规格数值不动（guide 参考值：漫射 0.9、SUN 0.7 / 12°），只改方向，不改强度。
+- 下游注意：带材质 guide 在替换生成（如 SCAIL）时可能带入服装颜色倾向，成片验收时必须核查服装是否被目标角色设定覆盖，未覆盖时回报而不是默认接受。
+
+### 6.6 视频生成前后重启 ComfyUI + 20 分钟熔断（2026-12-10 Owner 定）
+- 每次视频生成（SCAIL / H3 视频等）**之前和之后都必须重启 ComfyUI**，释放显存与内存缓存后再开工/收尾；不得带着上一轮模型驻留进入下一轮视频任务。
+- 单次视频生成**超过 20 分钟直接停止**（中断该任务），按失败处理并保留现场证据（队列/日志/已生成文件状态），不允许继续空等或静默续跑。
+- 重启方法沿用既定流程：`pkill -f '[m]ain.py.*12345'`（方括号防自伤）→ `(bash /tmp/start_cache.sh >/tmp/start_cacheN.log 2>&1 </dev/null &)`（`--cache-none` 改 `--cache-lru 16384` 的副本）→ 轮询 `/system_stats` 至就绪 → 抽查关键节点在 `object_info` 中（生成前）。
+- 实测依据：SCAIL 同一工作流在内存被缓存撑满（RSS ~30GB、可用内存 ~100MB）时耗时 12:57，正常内存下约 6:42；显存/内存不释放会持续劣化后续生成。
+- 本条只约束视频生成；图片生成维持各自既有重启纪律，不与本条混同。
+
+## 9. AI 生成游戏精灵流水线（2026-12-10 验证定案）
+
+已验证链路（样本：Mixamo Jody + Running → 女魔法师精灵跑步，复现材料在工作区 `asset_archive/jody/` 与 `asset_archive/mage/`）：
+Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6）→ SCAIL-2 replacement（目标角色四视图）→ BiRefNet-HR 抠图（§6.4）→ 动态精灵（原分辨率帧序列 + 预览 GIF）。
+
+### 9.1 模型与动画获取（Mixamo）
+- 浏览器登录态下载：角色 FBX Binary + T-pose（内嵌纹理）；动画 Without Skin + 24fps + In Place + Keyframe Reduction none（原生 select 设置 Skin=false、FPS=24）。
+- Chrome 后台/隐藏窗口会拦截保存下载（生成完成也无文件落盘）：兜底法 = 页面内挂 XHR 钩子记录请求与响应 → 点下载触发 `POST /api/v1/animations/export` → `GET /api/v1/characters/<uuid>/monitor` 返回 `job_result` 签名 S3 地址（5 分钟有效）→ 立刻 curl 拉文件。monitor 必须走页面自身 XHR（自带 OAuth 头），裸 fetch 会 401。
+- 落盘校验：文件头 `Kaydara FBX Binary` + sha256 记入资产 manifest（官方不提供校验值时标注未校验官方值）。
+
+### 9.2 绑定验证门（硬）
+- 动画 FBX 导入后 Action 名形如 `Armature.NNN|mixamo.com|Layer0`：按导入批次集合差捕获新 Action，禁止按名字猜；同名 mixamorig 骨骼时直接把 Action 赋给角色 Armature，删除动画自带 Armature 对象只留 Action。
+- 带材质渲 3 个相位帧自检（25%/50%/75%）：膝盖朝向、脚踝方向、摆臂、服装完整；不对即停。禁止用约束重定向凑合（Fab→Xbot 实测 LOCAL 拷贝使四肢轴向全错，样本已废弃）。
+
+### 9.3 基准视频渲染
+- `scripts/render_action_guide.py`（参数化：`--character/--animation/--out-dir/--ortho/--cycles/--clay`，Blender 内运行）。
+- 冻结项：§6.3 完整周期取模 + §6.5 带材质 + 直射光对齐镜头（脚本内 SUN 旋转复制相机旋转，强度 0.7/12° 不动）、漫射 0.9、LightPath 绿幕、768x1024、ortho = 身高/0.69。
+- 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
+
+### 9.4 SCAIL 替换生成
+- ComfyUI-SCAIL2-Easy multi_ref 工作流（服务器 `workflows/` + 归档 submit JSON 为蓝本）；权重 `wan2.1_14B_SCAIL_2_int8_convrot`（nvfp4 在 AMD 实测不可用）、`sage_attention=disabled`（AMD 硬性）、Lightx2v rank64 替 rank128、DPO LoRA、steps 8 / simple / euler / denoise 1 / shift 5、WanChunkFeedForward 2/4096。
+- 输入归一按 §6.1：四视图经 ResizeImageMaskNode 短边 512 且多重 32、guide 经 FitVideo 512p。
+- 参考图只用同一条转台视频帧四视图（正/背/左右），光影与背景一致；禁止基准设计图作 SCAIL 参考。
+- replacement 模式：输出黑底（与 guide 绿幕无关），prompt 写明 pure black background + 主体替换描述 + static side camera / running cycle 保持。
+- 输出在服务器 `/tmp/comfy_output/SCAIL2/`（非 `~/ComfyUI/output`）；提交包装 `{"prompt":…,"client_id":…}`；轮询用 `scripts/poll_prompt.py`；生成前后重启与 20 分钟熔断按 §6.6。
+- 输出帧数 = guide 帧数-1（chunk 截尾，历史实测 18→17）属正常。
+
+### 9.5 抠图与精灵交付
+- `scripts/biref_matte_batch.py`：BiRefNet-HR（MIT）、refine_foreground=True、输出 0 = RGBA；上传用唯一文件名（防 ComfyUI 重名自动加 `(1)` 导致用错帧）；断点续跑跳过已存在 >1000B。
+- 只出 alpha（§6.4）：原分辨率、不缩放、不对齐；GIF（duration 42ms、loop=0、棋盘格）仅预览，交付以 RGBA 帧序列为准。
+
+### 9.6 验收清单（五项全过才算完成）
+1. 基准视频周期三差值达标（§9.3）。
+2. 目标角色身份一致（发型/服装/配饰与四视图参考一致）。
+3. 服装核查：未把 guide 模型服装颜色/款式带入成片（§6.5 下游核查）。
+4. 抠图完整性：银白发等近背景色部位无缺损，边缘无背景色晕。
+5. 阶段留档完整（§6.2）：源模型+动画、脚本、guide、SCAIL 输出、抠图帧、精灵、manifest 含哈希与许可。
+
+### 9.7 已知边界（照实说）
+- Mixamo 动画库无目标动作（如跑步）时用同套装内完整周期动作替代（Walking 25f / Idle 201f 已备），在规格文档中记录替换。
+- 角色类资产禁止单图三维重建（Trellis 人物实测破碎）；本流水线只用现成原配模型摆拍。
+- Mixamo 许可：模型文件不可单独再分发；商用项目细则以 Mixamo 条款为准，manifest 必须记录来源与哈希。

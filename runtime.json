@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -505,5 +505,50 @@
     "legibility_gate": "text/outline >= 4.5 AND max(text/backdrop, outline/backdrop) >= 3.0，backdrop 取游戏自己背景图的主色",
     "why": "只算 text 对 bg 令牌会漏掉真实问题：hop-runner 白字压近白背景 1.04、probe-ld 1.33、merge-watermelon 1.53，令牌对全达标但 HUD 读不出来",
     "not_judged": "画风统一/像不像/好不好看 —— 只能人工在审图页判，不写进闸门"
+  },
+  "ai_sprite_pipeline": {
+    "validated": "2026-12-10",
+    "sample": "Mixamo Jody (Ch37_nonPBR) + Running/Walking/Idle -> mage sprite (asset_archive/jody, asset_archive/mage)",
+    "chain": [
+      "mixamo_native_fbx_download",
+      "binding_pose_gate",
+      "textured_guide_render",
+      "scail2_replacement",
+      "birefnet_matte",
+      "sprite_gif"
+    ],
+    "scripts": [
+      "scripts/render_action_guide.py",
+      "scripts/biref_matte_batch.py",
+      "scripts/poll_prompt.py"
+    ],
+    "rules": [
+      "SKILL.md 6.3 complete-cycle",
+      "6.5 textured + camera-aligned SUN",
+      "6.6 restart + 20min cutoff"
+    ],
+    "scail": {
+      "weights": "wan2.1_14B_SCAIL_2_int8_convrot + DPO + Lightx2v rank64",
+      "sage_attention": "disabled (AMD)",
+      "steps": 8,
+      "scheduler": "simple/euler",
+      "mode": "replacement",
+      "ref_normalize": "short side 512 multiple-of-32 in-workflow",
+      "guide_fit": "512p",
+      "output_dir_server": "/tmp/comfy_output/SCAIL2/"
+    },
+    "matte": {
+      "model": "BiRefNet-HR (MIT)",
+      "refine_foreground": true,
+      "output": "RGBA port 0",
+      "rule": "alpha only, original resolution, no align/resize (SKILL.md 6.4)"
+    },
+    "acceptance": [
+      "cycle diffs repeat<0.5 motion>1 seam no-jump",
+      "identity matches 4-view refs",
+      "no guide-clothing bleed",
+      "silver hair intact after matte",
+      "stage archive complete with sha256"
+    ]
   }
 }
