@@ -897,7 +897,7 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 输入归一按 §6.1：四视图经 ResizeImageMaskNode 短边 512 且多重 32、guide 经 FitVideo 512p。
 - 参考图只用同一条转台视频帧四视图（正/背/左右），光影与背景一致；禁止基准设计图作 SCAIL 参考。
 - replacement 模式：输出黑底（与 guide 绿幕无关），prompt 写明 pure black background + 主体替换描述 + static side camera / running cycle 保持。
-- SCAIL 截尾是常态：输出帧数可能少于 guide（chunk 截尾，实测 28→25、18→17、25→25），截尾直接破坏循环接缝。帧数统一法：以动作周期帧数 N 为准贯穿全程（guide 恰好 1 周期 N 帧，不得按 SCAIL 输出帧数倒推截短 guide）；SCAIL 输入喂 2N（2 周期，前一周期作暖机上下文），输出长 2N−k（k=截尾量，实测 1~3），从输出中取窗口 [k, k+N) 恰好 1 个周期（起点有上下文消除 chunk 暖机、终点对齐周期末相位），再进抠图。禁止「留第二周期」式取帧（仍缺 k 帧）。
+- SCAIL 截尾是常态：输出帧数可能少于 guide（chunk 截尾，实测 28→25、18→17、25→25），截尾直接破坏循环接缝。帧数统一法：以动作周期帧数 N 为准贯穿全程（guide 恰好 1 周期 N 帧，不得按 SCAIL 输出帧数倒推截短 guide）；SCAIL 输入喂 N+E 帧（1 周期 + E 上下文帧，E≈12~16），输出长 N+E−k（k=截尾量，实测 ≤3；双周期实测 56→53），从输出中取尾窗 [O−N−3, O−3) 恰好 1 个周期——窗口前后各预留至少 3 帧（Owner 定，程序断言）：尾部 3 帧吸收截尾（实测 k≤3），前部预留最大化以越过暖机区（实测 ~8 帧）；输入不必凑满 2N，N+12~16 帧上下文即可（1.5N 对 N≥24 足够，短周期 18 帧约需 1.7N）；`scripts/frame_window.py` 按 ffprobe 实测两文件帧数计算窗口并跑接缝门，禁止手数帧数。禁止「留第二周期」式取帧（仍缺 k 帧）。
 - 归档 UI 工作流的 reference_3 归一节点接线缺失（已知坑）：以 API JSON（点分键 `resize_type.*`）为执行源，提交前逐路核验四路参考图都过 ResizeImageMaskNode。
 - 输出在服务器 `/tmp/comfy_output/SCAIL2/`（非 `~/ComfyUI/output`）；提交包装 `{"prompt":…,"client_id":…}`；轮询用 `scripts/poll_prompt.py`；生成前后重启与 20 分钟熔断按 §6.6。
 - 输出帧数 = guide 帧数-1（chunk 截尾，历史实测 18→17）属正常。
