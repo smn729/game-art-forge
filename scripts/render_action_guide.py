@@ -11,6 +11,12 @@ Frozen guide spec (SKILL.md §6.3/§6.5/§6.6/§9):
 Usage (run inside Blender on the GPU box):
   blender -b --factory-startup --python render_action_guide.py -- \
     --character Ch37_nonPBR.fbx --animation Running.fbx --out-dir guide_run
+
+Segment rendering: --seg-start/--seg-len render one sub-cycle of a long
+action (e.g. a breathing segment of Idle) by modulo within the segment;
+defaults preserve full-range behaviour (segment = whole action range).
+The cycle-count flag is --loops, not --cycles: Blender's own CLI parser
+prefix-matches --cycles/--cyc and dies before this script starts.
 """
 import bpy, math, os, sys
 from mathutils import Vector
@@ -34,7 +40,7 @@ while i < len(argv):
 CHAR = opts['character']
 ANIM = opts['animation']
 OUT = opts['out-dir']
-CYCLES = int(opts.get('cycles', '2'))
+CYCLES = int(opts.get('loops', opts.get('cycles', '2')))
 SAMPLES = int(opts.get('samples', '32'))
 CLAY = bool(opts.get('clay'))
 ROT_DEG = float(opts.get('rot', '90'))
@@ -66,11 +72,14 @@ arm.animation_data.action = act
 fs, fe = act.frame_range
 loop_len = int(fe - fs) + 1
 print("LOOP_LEN:", loop_len)
+SEG_START = int(opts.get('seg-start', str(int(round(fs)))))
+SEG_LEN = int(opts.get('seg-len', str(loop_len)))
+print("SEGMENT: start=", SEG_START, "len=", SEG_LEN, "cycles=", CYCLES)
 
 # measure height at mid-cycle for auto ortho
 scene = bpy.context.scene
 scene.render.fps = 24
-scene.frame_set(int(round((fs + fe) / 2)))
+scene.frame_set(SEG_START + SEG_LEN // 2)
 bpy.context.view_layer.update()
 mins = Vector((1e9, 1e9, 1e9)); maxs = Vector((-1e9, -1e9, -1e9))
 for o in meshes:
@@ -114,7 +123,7 @@ scene.render.resolution_y = 1024
 scene.render.resolution_percentage = 100
 scene.render.image_settings.file_format = 'PNG'
 scene.frame_start = 1
-scene.frame_end = loop_len * CYCLES
+scene.frame_end = SEG_LEN * CYCLES
 
 world = scene.world or bpy.data.worlds.new("W")
 scene.world = world
@@ -157,10 +166,10 @@ except Exception:
 so = bpy.data.objects.new("DaySun", sd); bpy.context.collection.objects.link(so)
 so.rotation_euler = tuple(cam.rotation_euler)  # SUN along camera axis; intensity frozen
 
-for i in range(loop_len * CYCLES):
-    src = int(round(fs)) + (i % loop_len)
+for i in range(SEG_LEN * CYCLES):
+    src = SEG_START + (i % SEG_LEN)
     scene.frame_set(src)
     scene.render.filepath = os.path.join(OUT, "frame_%04d.png" % (i + 1))
     bpy.ops.render.render(write_still=True)
     print("FRAME_DONE", i + 1, "src", src)
-print("GUIDE_RENDER_DONE total=", loop_len * CYCLES)
+print("GUIDE_RENDER_DONE total=", SEG_LEN * CYCLES)

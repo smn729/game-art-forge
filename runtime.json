@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.0",
+  "version": "1.32.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -549,6 +549,11 @@
       "no guide-clothing bleed",
       "silver hair intact after matte",
       "stage archive complete with sha256"
+    ],
+    "fixes_1_32_1": [
+      "render_action_guide: --loops rename (Blender CLI --cycles conflict) + --seg-start/--seg-len sub-cycle support",
+      "biref_matte_batch: '--loop' parser no longer consumes next arg",
+      "idle seam gate in SKILL.md 9.4/9.6-6/9.7 (chunk truncation + warmup counters)"
     ]
   }
 }

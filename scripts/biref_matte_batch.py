@@ -9,6 +9,7 @@ BiRefNetRMBG, background=Alpha) are written to out-dir with the same names.
 Resumable: existing outputs > 1000B are skipped. Uploads use unique names
 (<prefix>_fNN.png) because ComfyUI auto-renames collisions with " (1)".
 All HTTP goes through curl subprocesses (no urllib; see project rules).
+Note: the internal '--loop' flag must not consume the next arg (parser fix, v1.32.1).
 """
 import subprocess, sys, json, os, time
 
@@ -17,6 +18,9 @@ argv = sys.argv[1:]
 i = 0
 while i < len(argv):
     a = argv[i]
+    if a == '--loop':
+        i += 1
+        continue
     if a.startswith('--') and i + 1 < len(argv):
         opts[a[2:]] = argv[i + 1]
         i += 2

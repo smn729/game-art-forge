@@ -889,12 +889,15 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - `scripts/render_action_guide.py`（参数化：`--character/--animation/--out-dir/--ortho/--cycles/--clay`，Blender 内运行）。
 - 冻结项：§6.3 完整周期取模 + §6.5 带材质 + 直射光对齐镜头（脚本内 SUN 旋转复制相机旋转，强度 0.7/12° 不动）、漫射 0.9、LightPath 绿幕、768x1024、ortho = 身高/0.69。
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
+- 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
 
 ### 9.4 SCAIL 替换生成
 - ComfyUI-SCAIL2-Easy multi_ref 工作流（服务器 `workflows/` + 归档 submit JSON 为蓝本）；权重 `wan2.1_14B_SCAIL_2_int8_convrot`（nvfp4 在 AMD 实测不可用）、`sage_attention=disabled`（AMD 硬性）、Lightx2v rank64 替 rank128、DPO LoRA、steps 8 / simple / euler / denoise 1 / shift 5、WanChunkFeedForward 2/4096。
 - 输入归一按 §6.1：四视图经 ResizeImageMaskNode 短边 512 且多重 32、guide 经 FitVideo 512p。
 - 参考图只用同一条转台视频帧四视图（正/背/左右），光影与背景一致；禁止基准设计图作 SCAIL 参考。
 - replacement 模式：输出黑底（与 guide 绿幕无关），prompt 写明 pure black background + 主体替换描述 + static side camera / running cycle 保持。
+- SCAIL 截尾是常态：输出帧数可能少于 guide（chunk 截尾，实测 28→25、18→17），截尾直接破坏循环接缝；预期循环时给 guide 多带 1 个周期上下文（送 2 周期、丢弃第一周期输出帧只留第二周期）或按实际输出帧数重算接缝验收。
+- 归档 UI 工作流的 reference_3 归一节点接线缺失（已知坑）：以 API JSON（点分键 `resize_type.*`）为执行源，提交前逐路核验四路参考图都过 ResizeImageMaskNode。
 - 输出在服务器 `/tmp/comfy_output/SCAIL2/`（非 `~/ComfyUI/output`）；提交包装 `{"prompt":…,"client_id":…}`；轮询用 `scripts/poll_prompt.py`；生成前后重启与 20 分钟熔断按 §6.6。
 - 输出帧数 = guide 帧数-1（chunk 截尾，历史实测 18→17）属正常。
 
@@ -902,14 +905,16 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - `scripts/biref_matte_batch.py`：BiRefNet-HR（MIT）、refine_foreground=True、输出 0 = RGBA；上传用唯一文件名（防 ComfyUI 重名自动加 `(1)` 导致用错帧）；断点续跑跳过已存在 >1000B。
 - 只出 alpha（§6.4）：原分辨率、不缩放、不对齐；GIF（duration 42ms、loop=0、棋盘格）仅预览，交付以 RGBA 帧序列为准。
 
-### 9.6 验收清单（五项全过才算完成）
+### 9.6 验收清单（六项全过才算完成）
 1. 基准视频周期三差值达标（§9.3）。
 2. 目标角色身份一致（发型/服装/配饰与四视图参考一致）。
 3. 服装核查：未把 guide 模型服装颜色/款式带入成片（§6.5 下游核查）。
 4. 抠图完整性：银白发等近背景色部位无缺损，边缘无背景色晕。
 5. 阶段留档完整（§6.2）：源模型+动画、脚本、guide、SCAIL 输出、抠图帧、精灵、manifest 含哈希与许可。
+6. 循环接缝：最终精灵的接缝差（末帧→首帧像素差）≤ 3× 中位步差，且首帧步差（f01→f02）≤ 3× 中位步差；不过不得直接交付，按 §9.4 截尾对策或 guide 接缝帧融合处理后复验。
 
 ### 9.7 已知边界（照实说）
 - Mixamo 动画库无目标动作（如跑步）时用同套装内完整周期动作替代（Walking 25f / Idle 201f 已备），在规格文档中记录替换。
+- Idle 类无精确子周期（Mixamo Idle 姿态慢漂移，无严格周期段）：接缝只能最小化不能归零。首帧闪烁主因三层叠加——guide 段接缝失配（实测 seam/中位步差 6.1×）× SCAIL 截尾缺帧（28→25）× chunk 起始暖机（前 5 帧步差显著偏高），原始输出接缝差可达中位步差的 20×；对策见 §9.4 与验收门 §9.6-6。
 - 角色类资产禁止单图三维重建（Trellis 人物实测破碎）；本流水线只用现成原配模型摆拍。
 - Mixamo 许可：模型文件不可单独再分发；商用项目细则以 Mixamo 条款为准，manifest 必须记录来源与哈希。
