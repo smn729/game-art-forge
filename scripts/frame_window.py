@@ -59,6 +59,20 @@ def compute_window(n, m, o):
     start = o - n - MIN_RESERVE
     return start, start + n, k
 
+def predict_output(m, chunk_frames=81):
+    """SCAIL2-Easy single-chunk output count (nodes.py _wan_frame_count_floor)."""
+    if m > chunk_frames:
+        raise ValueError(f'M={m} > chunk_frames={chunk_frames}: multi-chunk budgeting unsupported')
+    return 1 + ((m - 1) // 4) * 4
+
+def budget_input(n, front=8, tail=3, chunk_frames=81):
+    """Smallest input M whose predicted output covers N + front + tail reserves."""
+    o_needed = n + front + tail
+    m = 1 + ((o_needed - 1 + 3) // 4) * 4  # cover up to the 1-mod-4 grid
+    o = predict_output(m, chunk_frames)
+    assert o >= o_needed
+    return m, o
+
 def extract_window(mp4, start, n, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     vf = f"select='between(n,{start},{start + n - 1})'"
@@ -110,24 +124,54 @@ def selftest():
             raise AssertionError(f'should have raised: {bad}')
         except ValueError:
             pass
-    print('SELFTEST PASS: window math with >=3 frame reserves (5 valid + 5 invalid cases)')
+    assert budget_input(28) == (41, 41) and budget_input(25) == (37, 37) and budget_input(18) == (29, 29)
+    assert predict_output(38) == 37 and predict_output(56) == 53 and predict_output(18) == 17
+    assert predict_output(25) == 25 and predict_output(28) == 25
+    print('SELFTEST PASS: window math with >=3 frame reserves (5 valid + 5 invalid cases) + budget formula')
 
 def main():
     if '--selftest' in sys.argv:
         selftest()
         return 0
     ap = argparse.ArgumentParser()
-    ap.add_argument('--cycle', type=int, required=True, help='N, frames per action cycle')
-    ap.add_argument('--input-mp4', required=True, help='guide mp4 fed to SCAIL (N+E frames)')
-    ap.add_argument('--output-mp4', required=True, help='SCAIL output mp4')
-    ap.add_argument('--out-dir', required=True, help='window frames output dir')
+    ap.add_argument('--cycle', type=int, default=None, help='N, frames per action cycle')
+    ap.add_argument('--budget', action='store_true', help='only compute required input frames for --cycle')
+    ap.add_argument('--front', type=int, default=8, help='front reserve frames in budget mode')
+    ap.add_argument('--tail', type=int, default=MIN_RESERVE, help='tail reserve frames in budget mode')
+    ap.add_argument('--chunk-frames', type=int, default=81, help='SCAIL chunk_frames (single-chunk budget limit)')
+    ap.add_argument('--input-mp4', required=False, default=None, help='guide mp4 fed to SCAIL (N+E frames)')
+    ap.add_argument('--output-mp4', required=False, default=None, help='SCAIL output mp4')
+    ap.add_argument('--out-dir', required=False, default=None, help='window frames output dir')
     a = ap.parse_args()
+    if a.budget:
+        if a.cycle is None:
+            ap.error('--budget requires --cycle')
+        m, o = budget_input(a.cycle, a.front, a.tail, a.chunk_frames)
+        print(json.dumps({'cycle_N': a.cycle, 'front_reserve': a.front, 'tail_reserve': a.tail,
+                          'feed_frames_M': m, 'predicted_output_O': o,
+                          'window': [o - a.cycle - a.tail, o - a.tail]}, indent=2))
+        return 0
+    if a.cycle is None:
+        ap.error('--cycle required outside --budget mode')
 
+    if not (a.input_mp4 and a.output_mp4 and a.out_dir):
+        ap.error('extraction mode requires --input-mp4 --output-mp4 --out-dir')
     N = a.cycle
     M = probe_count(a.input_mp4)
     O = probe_count(a.output_mp4)
     rep = {'cycle_N': N, 'input_frames_M': M, 'output_frames_O': O,
            'extra_context_E': M - N}
+    try:
+        o_pred = predict_output(M, a.chunk_frames)
+    except ValueError as e:
+        rep['error'] = str(e)
+        print(json.dumps(rep, indent=2))
+        return 2
+    rep['predicted_O'] = o_pred
+    if O != o_pred:
+        rep['error'] = f'output frames {O} != predicted {o_pred} (pack config/formula drift?)'
+        print(json.dumps(rep, indent=2))
+        return 2
     try:
         start, end, k = compute_window(N, M, O)
     except ValueError as e:

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.3",
+  "version": "1.32.4",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -555,13 +555,18 @@
       "biref_matte_batch: '--loop' parser no longer consumes next arg",
       "idle seam gate in SKILL.md 9.4/9.6-6/9.7 (chunk truncation + warmup counters)"
     ],
-    "frame_count_authority": "action cycle N end-to-end; SCAIL input N+E (E~12-16, 1.5N ok for N>=24); deliverable window [O-N-3, O-3) with >=3 frame reserves BOTH sides (Owner rule, asserted in code); scripts/frame_window.py computes from probed counts + seam gate",
+    "frame_count_authority": "action cycle N end-to-end; feed exactly budget M frames; deliverable window [O-N-3, O-3) reserves>=3 both sides, computed+asserted by scripts/frame_window.py",
     "fixes_1_32_2": [
       "§9.4 truncation countermeasure corrected to window extraction [k,k+N) (drop-first-cycle retained the truncation defect)"
     ],
     "fixes_1_32_3": [
       "frame_window.py: reserve-window [O-N-3,O-3) with >=3 front/tail reserves, warm-up clearance asserted from measured counts",
       "idle 2C live test: M=56 O=53 k=3 window[22,50) seam_ratio 2.69 PASS vs truncated v1 seam 9.416"
+    ],
+    "frame_budget_formula": "single-chunk (M<=chunk_frames=81): O = 1+((M-1)//4)*4 (nodes.py _wan_frame_count_floor/generation_length); budget via frame_window.py --budget (smallest M with predicted O >= N+front8+tail3); assert measured O == predicted O",
+    "fixes_1_32_4": [
+      "frame_window.py --budget mode + predicted-O assertion (measured==predicted or exit 2)",
+      "walking live verification: M=38 predicted O=37 measured 37, window[9,34) seam_ratio 1.15 PASS"
     ]
   }
 }
