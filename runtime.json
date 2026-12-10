@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.5",
+  "version": "1.32.6",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -534,7 +534,7 @@
       "scheduler": "simple/euler",
       "mode": "replacement",
       "ref_normalize": "short side 512 multiple-of-32 in-workflow",
-      "guide_fit": "512p",
+      "guide_fit": "custom 384x512 (default fixed 2026-12-10; 512p only on explicit final-quality request)",
       "output_dir_server": "/tmp/comfy_output/SCAIL2/"
     },
     "matte": {
@@ -584,6 +584,9 @@
       "SKILL.md 9.3 server ffmpeg encoding rules solidified (libx264 present verified; arg-order trap + standard command template)",
       "9.3 script params corrected to --loops/--seg-* (--cycles conflicts Blender CLI)",
       "9.4 last bullet corrected from stale 'output = guide-1' to budget-formula wording"
+    ],
+    "fixes_1_32_6": [
+      "video resolution default fixed to custom 384x512 in SKILL.md 6.1/9.4 + runtime guide_fit (Owner 2026-12-10); reference-image normalize unchanged (short side 512)"
     ]
   }
 }

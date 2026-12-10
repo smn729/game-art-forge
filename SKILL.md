@@ -843,7 +843,7 @@ python3 scripts/art_review.py --games-dir <games> --status
 ### 6.1 输入分辨率归一（所有 ComfyUI 工作流）
 - 参考图与视频进模型前必须在工作流内归一，禁止原始大图（如 1720² 设计图）或过小图直喂。
 - 参考图：ResizeImageMaskNode，按短边 512、双边对齐 32 归一（如 512x928），crop center 保比例。
-- 视频：SCAIL 用 FitVideo 512p（短边 512）；其它视频输入同理先归一再进模型。
+- 视频：SCAIL 用 FitVideo custom 384×512（默认固定，短边 384 且双边多重 32；512p 仅明确要终版质量时临时改）；其它视频输入同理先归一再进模型。
 - 归一是非破坏步骤：素材归档保留原分辨率母带，工作流内缩放不改归档文件。
 
 ### 6.2 阶段留档（每个素材的资源）
@@ -895,7 +895,7 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 
 ### 9.4 SCAIL 替换生成
 - ComfyUI-SCAIL2-Easy multi_ref 工作流（服务器 `workflows/` + 归档 submit JSON 为蓝本）；权重 `wan2.1_14B_SCAIL_2_int8_convrot`（nvfp4 在 AMD 实测不可用）、`sage_attention=disabled`（AMD 硬性）、Lightx2v rank64 替 rank128、DPO LoRA、steps 8 / simple / euler / denoise 1 / shift 5、WanChunkFeedForward 2/4096。
-- 输入归一按 §6.1：四视图经 ResizeImageMaskNode 短边 512 且多重 32、guide 经 FitVideo 512p。
+- 输入归一按 §6.1：四视图经 ResizeImageMaskNode 短边 512 且多重 32、guide 经 FitVideo custom 384×512（视频分辨率默认值固定 384×512，Owner 2026-12-10 定；512p 仅明确要终版质量时临时改）。
 - 参考图只用同一条转台视频帧四视图（正/背/左右），光影与背景一致；禁止基准设计图作 SCAIL 参考。
 - replacement 模式：输出黑底（与 guide 绿幕无关），prompt 写明 pure black background + 主体替换描述 + static side camera / running cycle 保持。
 - 帧数可预算（源码定案）：SCAIL2-Easy nodes.py 以 `_wan_frame_count_floor` 把 generation_length 向下取整到 ≡1 (mod 4) 时间网格；单 chunk（输入 ≤ chunk_frames 默认 81）时输出准确 O = 1+((M−1)//4)*4（五点实测全中：18→17、25→25、28→25、38→37、56→53）；多 chunk（M>81）每 chunk 有 overlap 舍弃，预算不适用，先把输入控制在单 chunk 内。流程：先 `scripts/frame_window.py --budget --cycle N` 算最小输入 M（使预测 O ≥ N+前预留8+后预留3），按数裁 guide 到恰好 M 帧再生成；生成后程序断言实测 O == 预测 O（不一致 exit 2，属配置/版本漂移停报），并按尾窗 [O−N−3, O−3) 取帧（前后各预留至少 3 帧，前部最大化越过暖机区 ~8 帧），跑接缝门。禁止手数帧数、禁止按输出帧数倒推截短 guide。
