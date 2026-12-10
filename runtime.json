@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.4",
+  "version": "1.32.5",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -567,6 +567,23 @@
     "fixes_1_32_4": [
       "frame_window.py --budget mode + predicted-O assertion (measured==predicted or exit 2)",
       "walking live verification: M=38 predicted O=37 measured 37, window[9,34) seam_ratio 1.15 PASS"
+    ],
+    "server_ffmpeg": {
+      "binary": "/usr/bin/ffmpeg",
+      "version": "6.1.1-3ubuntu5",
+      "encoders_verified": [
+        "libx264",
+        "libx264rgb",
+        "aac",
+        "libmp3lame"
+      ],
+      "verified": "2026-12-10 (encoder list + testsrc libx264 encode + 93-frame guide encode ffprobe-verified)",
+      "guide_encode": "PNG seq -> libx264 crf14 yuv420p + silent AAC; output options AFTER all -i inputs (misplaced -c:v causes misleading 'Unknown decoder libx264')"
+    },
+    "fixes_1_32_5": [
+      "SKILL.md 9.3 server ffmpeg encoding rules solidified (libx264 present verified; arg-order trap + standard command template)",
+      "9.3 script params corrected to --loops/--seg-* (--cycles conflicts Blender CLI)",
+      "9.4 last bullet corrected from stale 'output = guide-1' to budget-formula wording"
     ]
   }
 }

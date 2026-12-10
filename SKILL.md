@@ -886,11 +886,12 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 带材质渲 3 个相位帧自检（25%/50%/75%）：膝盖朝向、脚踝方向、摆臂、服装完整；不对即停。禁止用约束重定向凑合（Fab→Xbot 实测 LOCAL 拷贝使四肢轴向全错，样本已废弃）。
 
 ### 9.3 基准视频渲染
-- `scripts/render_action_guide.py`（参数化：`--character/--animation/--out-dir/--ortho/--cycles/--clay`，Blender 内运行）。
+- `scripts/render_action_guide.py`（参数化：`--character/--animation/--out-dir/--ortho/--loops/--seg-start/--seg-len/--clay`，Blender 内运行）。
 - 冻结项：§6.3 完整周期取模 + §6.5 带材质 + 直射光对齐镜头（脚本内 SUN 旋转复制相机旋转，强度 0.7/12° 不动）、漫射 0.9、LightPath 绿幕、768x1024、ortho = 身高/0.69。
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
 - 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
 - 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
+- 服务器编码（PNG 帧序列 → mp4）：用 `/usr/bin/ffmpeg`（6.1.1，已实测含 libx264/libx264rgb/aac/libmp3lame，2026-12-10 核验，不要误判缺库）；参数顺序硬规则：全部 `-i` 输入写完之后再写 `-map/-c:v/-crf/-pix_fmt` 等输出选项——把 `-c:v libx264` 写到第二个 `-i lavfi` 之前会被当成输入解码器，误报 `Unknown decoder 'libx264'`（实测教训，非缺库）。标准命令：`ffmpeg -y -framerate 24 -i frame_%04d.png -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 -map 0:v -map 1:a -shortest -c:v libx264 -crf 14 -pix_fmt yuv420p out.mp4`（静音 AAC 防 VHS 抽音轨失败）。裁剪已有 mp4 同样遵守输入在前、输出选项在后，`-vf trim=end_frame=M,setpts=PTS-STARTPTS` 写在输出段，裁后 ffprobe 验帧数 == M 再上传。
 
 ### 9.4 SCAIL 替换生成
 - ComfyUI-SCAIL2-Easy multi_ref 工作流（服务器 `workflows/` + 归档 submit JSON 为蓝本）；权重 `wan2.1_14B_SCAIL_2_int8_convrot`（nvfp4 在 AMD 实测不可用）、`sage_attention=disabled`（AMD 硬性）、Lightx2v rank64 替 rank128、DPO LoRA、steps 8 / simple / euler / denoise 1 / shift 5、WanChunkFeedForward 2/4096。
@@ -900,7 +901,7 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 帧数可预算（源码定案）：SCAIL2-Easy nodes.py 以 `_wan_frame_count_floor` 把 generation_length 向下取整到 ≡1 (mod 4) 时间网格；单 chunk（输入 ≤ chunk_frames 默认 81）时输出准确 O = 1+((M−1)//4)*4（五点实测全中：18→17、25→25、28→25、38→37、56→53）；多 chunk（M>81）每 chunk 有 overlap 舍弃，预算不适用，先把输入控制在单 chunk 内。流程：先 `scripts/frame_window.py --budget --cycle N` 算最小输入 M（使预测 O ≥ N+前预留8+后预留3），按数裁 guide 到恰好 M 帧再生成；生成后程序断言实测 O == 预测 O（不一致 exit 2，属配置/版本漂移停报），并按尾窗 [O−N−3, O−3) 取帧（前后各预留至少 3 帧，前部最大化越过暖机区 ~8 帧），跑接缝门。禁止手数帧数、禁止按输出帧数倒推截短 guide。
 - 归档 UI 工作流的 reference_3 归一节点接线缺失（已知坑）：以 API JSON（点分键 `resize_type.*`）为执行源，提交前逐路核验四路参考图都过 ResizeImageMaskNode。
 - 输出在服务器 `/tmp/comfy_output/SCAIL2/`（非 `~/ComfyUI/output`）；提交包装 `{"prompt":…,"client_id":…}`；轮询用 `scripts/poll_prompt.py`；生成前后重启与 20 分钟熔断按 §6.6。
-- 输出帧数 = guide 帧数-1（chunk 截尾，历史实测 18→17）属正常。
+- 输出帧数由预算公式决定（见上条），不是「guide 帧数−1」的经验值；实测帧数与预测不一致时按 exit 2 停报，不要按经验值放行。
 
 ### 9.5 抠图与精灵交付
 - `scripts/biref_matte_batch.py`：BiRefNet-HR（MIT）、refine_foreground=True、输出 0 = RGBA；上传用唯一文件名（防 ComfyUI 重名自动加 `(1)` 导致用错帧）；断点续跑跳过已存在 >1000B。
