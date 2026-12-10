@@ -890,13 +890,14 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 冻结项：§6.3 完整周期取模 + §6.5 带材质 + 直射光对齐镜头（脚本内 SUN 旋转复制相机旋转，强度 0.7/12° 不动）、漫射 0.9、LightPath 绿幕、768x1024、ortho = 身高/0.69。
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
 - 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
+- 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
 
 ### 9.4 SCAIL 替换生成
 - ComfyUI-SCAIL2-Easy multi_ref 工作流（服务器 `workflows/` + 归档 submit JSON 为蓝本）；权重 `wan2.1_14B_SCAIL_2_int8_convrot`（nvfp4 在 AMD 实测不可用）、`sage_attention=disabled`（AMD 硬性）、Lightx2v rank64 替 rank128、DPO LoRA、steps 8 / simple / euler / denoise 1 / shift 5、WanChunkFeedForward 2/4096。
 - 输入归一按 §6.1：四视图经 ResizeImageMaskNode 短边 512 且多重 32、guide 经 FitVideo 512p。
 - 参考图只用同一条转台视频帧四视图（正/背/左右），光影与背景一致；禁止基准设计图作 SCAIL 参考。
 - replacement 模式：输出黑底（与 guide 绿幕无关），prompt 写明 pure black background + 主体替换描述 + static side camera / running cycle 保持。
-- SCAIL 截尾是常态：输出帧数可能少于 guide（chunk 截尾，实测 28→25、18→17），截尾直接破坏循环接缝；预期循环时给 guide 多带 1 个周期上下文（送 2 周期、丢弃第一周期输出帧只留第二周期）或按实际输出帧数重算接缝验收。
+- SCAIL 截尾是常态：输出帧数可能少于 guide（chunk 截尾，实测 28→25、18→17、25→25），截尾直接破坏循环接缝。帧数统一法：以动作周期帧数 N 为准贯穿全程（guide 恰好 1 周期 N 帧，不得按 SCAIL 输出帧数倒推截短 guide）；SCAIL 输入喂 2N（2 周期，前一周期作暖机上下文），输出长 2N−k（k=截尾量，实测 1~3），从输出中取窗口 [k, k+N) 恰好 1 个周期（起点有上下文消除 chunk 暖机、终点对齐周期末相位），再进抠图。禁止「留第二周期」式取帧（仍缺 k 帧）。
 - 归档 UI 工作流的 reference_3 归一节点接线缺失（已知坑）：以 API JSON（点分键 `resize_type.*`）为执行源，提交前逐路核验四路参考图都过 ResizeImageMaskNode。
 - 输出在服务器 `/tmp/comfy_output/SCAIL2/`（非 `~/ComfyUI/output`）；提交包装 `{"prompt":…,"client_id":…}`；轮询用 `scripts/poll_prompt.py`；生成前后重启与 20 分钟熔断按 §6.6。
 - 输出帧数 = guide 帧数-1（chunk 截尾，历史实测 18→17）属正常。

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.1",
+  "version": "1.32.2",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -554,6 +554,10 @@
       "render_action_guide: --loops rename (Blender CLI --cycles conflict) + --seg-start/--seg-len sub-cycle support",
       "biref_matte_batch: '--loop' parser no longer consumes next arg",
       "idle seam gate in SKILL.md 9.4/9.6-6/9.7 (chunk truncation + warmup counters)"
+    ],
+    "frame_count_authority": "action cycle N end-to-end; SCAIL input 2N, keep output window [k,k+N) where k=input-output truncation (1-3 measured); never shorten guide to truncated output count",
+    "fixes_1_32_2": [
+      "§9.4 truncation countermeasure corrected to window extraction [k,k+N) (drop-first-cycle retained the truncation defect)"
     ]
   }
 }
