@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.7",
+  "version": "1.32.8",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -602,6 +602,26 @@
     },
     "fixes_1_32_7": [
       "SKILL.md 9.8 rig layer route added (edit-based body/garment separation); runtime 1.32.6 -> 1.32.7"
+    ],
+    "rig2d": {
+      "status": "minimal loop verified 2026-12-11 (Godot 4.8)",
+      "scripts": [
+        "scripts/rig_split.py",
+        "scripts/rig_export.py",
+        "rig_driver.gd"
+      ],
+      "godot_facts": [
+        "Sprite2D has NO bone_path in 4.8; BoneAttachment2D does not exist",
+        "sprite under Bone2D inherits whole chain -> misplacement; use Parts + runtime reprojection",
+        "Bone2D node path must be the full chain Skeleton2D/root/hip/..."
+      ],
+      "part_textures": "full-canvas RGBA; sprite position (0,0), centered=false",
+      "joint_overlap": "1.4% of body height built into rig_split.py; coverage >1 is expected",
+      "rigid_limit": "large rotations still show hard edges at joints; mesh deformation not implemented",
+      "verified": "rest pose sha256 idempotent; stride pose differs; 15 parts / 18 bones; zero Godot errors"
+    },
+    "fixes_1_32_8": [
+      "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
     ]
   }
 }

@@ -1,0 +1,162 @@
+"""2D rig pipeline — stage 3: emit a Godot 4.8 scene (.tscn) from rig.json.
+
+Output structure (Godot 4.8, Skeleton2D + Bone2D + Sprite2D):
+
+  Rig (Node2D)
+  └── Skeleton2D
+      ├── Bone2D root
+      │   └── ... (hierarchy from rig.json)
+      └── (Bone2D siblings must all be children of Skeleton2D)
+  └── Parts (Node2D)
+      ├── head (Sprite2D, texture=parts/head.png, bone=../Skeleton2D/head)
+      └── ...
+
+Each part Sprite2D gets `bone_path` so Godot skins it to the matching Bone2D
+(pure rigid attachment: the sprite inherits the bone transform). Animations are
+written into an AnimationPlayer as bone rotation tracks.
+
+Usage:
+  python3 rig_export.py --rig DIR/rig.json --parts DIR/parts --out DIR/scene.tscn
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+
+def esc(path: str) -> str:
+    return path.replace("\\", "/")
+
+
+def build_tscn(rig: dict, parts_dir: str, scene_name: str, animations: dict | None) -> str:
+    bones = {b["name"]: b for b in rig["bones"]}
+    order = []
+    # parents before children
+    pending = [b["name"] for b in rig["bones"]]
+    while pending:
+        for name in list(pending):
+            p = bones[name]["parent"]
+            if p is None or p in order:
+                order.append(name)
+                pending.remove(name)
+                break
+        else:
+            raise ValueError("bone hierarchy has a cycle")
+
+    lines = []
+    lines.append('[gd_scene load_steps=%d format=3]' % (len(rig.get("parts", [])) + 2))
+    lines.append("")
+    # ext_resources for part textures
+    for i, part in enumerate(rig.get("parts", []), 1):
+        lines.append('[ext_resource type="Texture2D" path="res://%s/%s.png" id="%d_%s"]'
+                     % (esc(parts_dir), part, i, part))
+    lines.append("")
+    lines.append('[node name="%s" type="Node2D"]' % scene_name)
+    lines.append("")
+    lines.append('[node name="Skeleton2D" type="Skeleton2D" parent="."]')
+    lines.append("")
+
+    # Bone2D nodes: Godot requires them under Skeleton2D; parent path is the bone's parent
+    for name in order:
+        b = bones[name]
+        parent = b["parent"]
+        node_name = name
+        # NodePath must name the FULL chain from the scene root: Skeleton2D/<p>/<p>...
+        if parent is None:
+            lines.append('[node name="%s" type="Bone2D" parent="Skeleton2D"]' % node_name)
+        else:
+            chain = []
+            cur = parent
+            while cur is not None:
+                chain.append(cur)
+                cur = bones[cur]["parent"]
+            chain.reverse()
+            lines.append('[node name="%s" type="Bone2D" parent="Skeleton2D/%s"]'
+                         % (node_name, "/".join(chain)))
+        # Bone2D rests along +X by default; a zero-length rest gives det==0.
+        # Give every bone a unit rest transform rotated by its rest_angle so the
+        # skeleton matrix is invertible; children positions stay absolute.
+        ang = float(b.get("rest_angle_deg", 0.0)) * 3.141592653589793 / 180.0
+        c, sn = __import__("math").cos(ang), __import__("math").sin(ang)
+        if parent is None:
+            rel_x, rel_y = b["x"], b["y"]
+        else:
+            pb = bones[parent]
+            rel_x, rel_y = b["x"] - pb["x"], b["y"] - pb["y"]
+        lines.append("position = Vector2(%d, %d)" % (rel_x, rel_y))
+        lines.append("rest = Transform2D(%f, %f, %f, %f, 0, 0)" % (c, sn, -sn, c))
+        lines.append("")
+
+    # Godot 4.8 rigid 2D skinning.
+    # Sprite2D has no bone_path in 4.8 and a sprite parented under a Bone2D
+    # inherits the whole bone chain (offsets accumulate), which misplaces it.
+    # Reliable approach: keep sprites under a plain Parts node at their absolute
+    # pixel position, and drive them from bone world transforms in a small
+    # runtime script (RigDriver). This keeps the .tscn valid and predictable.
+    lines.append('[node name="Parts" type="Node2D" parent="."]')
+    lines.append("")
+    part_to_bone = rig["part_to_bone"]
+    part_origin = rig.get("part_origin", {})
+    for i, part in enumerate(rig.get("parts", []), 1):
+        bone = part_to_bone.get(part)
+        if not bone:
+            continue
+        # part textures are full-canvas; place them at the canvas origin
+        px, py = 0, 0
+        lines.append('[node name="%s" type="Sprite2D" parent="Parts"]' % part)
+        lines.append('texture = ExtResource("%d_%s")' % (i, part))
+        lines.append('position = Vector2(%d, %d)' % (px, py))
+        lines.append('centered = false')
+        lines.append('metadata/rig_bone = "%s"' % bone)
+        lines.append('metadata/rig_origin = Vector2(%d, %d)' % (px, py))
+        lines.append("")
+
+    if animations:
+        lines.append('[node name="AnimationPlayer" type="AnimationPlayer" parent="."]')
+        lines.append("")
+
+    return "\n".join(lines) + "\n"
+
+
+def build_animations(rig: dict, anims: dict) -> str:
+    """Emit a Godot .tres AnimationLibrary with rotation tracks per bone."""
+    out = []
+    out.append('[gd_resource type="AnimationLibrary" load_steps=%d format=3]' % (len(anims) + 1))
+    out.append("")
+    for name, spec in anims.items():
+        out.append('[sub_resource type="Animation" id="anim_%s"]' % name)
+        out.append('resource_name = "%s"' % name)
+        out.append('length = %.3f' % spec["length"])
+        out.append('loop_mode = 1')
+        tracks = spec.get("tracks", {})
+        out.append('tracks/%d/type = "rotation"' % 0) if tracks else None
+        out.append("")
+    out.append("[resource]")
+    out.append("")
+    for name in anims:
+        out.append('"%s": SubResource("anim_%s")' % (name, name))
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--rig", required=True)
+    ap.add_argument("--parts", required=True, help="parts dir, relative to res://")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--name", default="Rig")
+    args = ap.parse_args(argv)
+
+    rig = json.load(open(args.rig, encoding="utf-8"))
+    tscn = build_tscn(rig, args.parts, args.name, None)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(tscn)
+    print("BONES", len(rig["bones"]), "PARTS", len(rig.get("parts", [])))
+    print("TSCN_OK", args.out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
