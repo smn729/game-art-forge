@@ -891,6 +891,21 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
 - 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
 - 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
+### 9.9 2D 骨骼流水线（2026-12-11 实测，一键可跑）
+**一条命令跑完整链路**：`scripts/rig_pipeline.py --body <A-pose RGBA> --out DIR [--outfit <A-pose 服装 RGBA>]`
+八步：`apose → split → animate → gate → outfit → export → merge_outfit → export_outfit`，任一步失败即停并写 `pipeline.json`（含每步耗时与返回码）。mage 实测 14.4s 全绿。
+| 脚本 | 职责 |
+|---|---|
+| `rig_pipeline.py` | 编排 + 失败即停 + pipeline.json |
+| `rig_apose.py` | A-pose 关节检测（手臂轴线最小二乘拟合）、hair/hem 次级骨 |
+| `rig_bone_split.py` | 按最近骨骼段切分 + 头发按颜色切分 + 兜底填充 |
+| `rig_animate.py` | idle/walk/run 模板 + 次级跟随轨道 |
+| `rig_gate.py` | 四项硬门禁（退出码 0/1） |
+| `rig_outfit.py` | 服装层对齐/切分/绑骨/合并 |
+| `rig_export.py` | Godot 4.8 .tscn（`--append` 追加服装层） |
+| `rig_driver.gd` | 运行时自采样关键帧驱动骨骼 + 部件重投影 |
+导出坑：`--append` 追加的 `ext_resource` 声明**必须插到文件头部**（插到尾部直接 Parse Error）；服装块只能用 outfit 自己的 piece 列表（误用顶层 `parts` 会导出 18 个错 sprite）。
+
 ### 9.9 2D 骨骼流水线（2026-12-11 实测）
 - **绑骨输入必须是 A-pose（硬性前提，踩过的坑）**：站姿双臂贴身时，手臂与躯干之间没有背景像素，任何旋转都会撕裂腋下露洞——这不是算法缺陷，是输入姿态问题。流程：先用 `comfy-image-edit` 把定妆图改成 A-pose（双臂外展约 35–40°、肘直、掌心向下、手臂与躯干间有清晰背景间隙、其余完全一致），再 BiRefNet-HR 抠图。验收：alpha 剖面在手臂高度出现 3~5 个独立连通块（证明已分离）。
 - `scripts/rig_apose.py`（A-pose 专用）：逐行取手臂独立连通块圆心 → 最小二乘拟合手臂轴线 → 肩/肘/腕沿该线推出；腿部按左右半区在膝/踝高度取质心。实测比按比例猜准得多。

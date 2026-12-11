@@ -146,9 +146,25 @@ def main(argv=None) -> int:
     ap.add_argument("--parts", required=True, help="parts dir, relative to res://")
     ap.add_argument("--out", required=True)
     ap.add_argument("--name", default="Rig")
+    ap.add_argument("--append", action="store_true",
+                    help="append sprites to an existing .tscn instead of rewriting it")
+    ap.add_argument("--z-index", type=int, default=0)
     args = ap.parse_args(argv)
 
     rig = json.load(open(args.rig, encoding="utf-8"))
+    if args.append and os.path.exists(args.out):
+        existing = open(args.out, encoding="utf-8").read()
+        decls, extra = build_outfit_block(rig, args.parts, existing, args.z_index)
+        lines = existing.split("\n")
+        last_ext = max(i for i, l in enumerate(lines) if l.startswith("[ext_resource"))
+        for d in reversed(decls):
+            lines.insert(last_ext + 1, d)
+        merged = "\n".join(lines).rstrip() + "\n\n" + extra
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(merged)
+        print("APPENDED", len(rig.get("parts", [])), "outfit sprites")
+        print("TSCN_OK", args.out)
+        return 0
     tscn = build_tscn(rig, args.parts, args.name, None)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
@@ -156,6 +172,52 @@ def main(argv=None) -> int:
     print("BONES", len(rig["bones"]), "PARTS", len(rig.get("parts", [])))
     print("TSCN_OK", args.out)
     return 0
+
+
+def build_outfit_block(rig: dict, parts_dir: str, existing: str,
+                       z_index: int) -> tuple[list, str]:
+    """Sprites for an outfit layer, appended to an already-written scene."""
+    bones = {b["name"]: b for b in rig["bones"]}
+    outfit = None
+    for name, spec in (rig.get("outfits") or {}).items():
+        outfit = spec
+        break
+    if outfit is None:
+        return [], ""
+    mapping = outfit.get("part_to_bone", {})
+    # Only the outfit's own pieces: rig["parts"] is the BODY list and must never
+    # be used here (that emitted 18 body sprites pointing at outfit textures).
+    pieces = [p for p in mapping.keys()]
+
+    # find the highest ext_resource id already in the scene
+    used = []
+    for line in existing.splitlines():
+        if line.startswith("[ext_resource"):
+            idx = line.find('id="')
+            if idx >= 0:
+                num = line[idx + 4:].split("_")[0].strip('"')
+                if num.isdigit():
+                    used.append(int(num))
+    next_id = (max(used) + 1) if used else 1
+
+    out = []
+    ids = {}
+    decls = []
+    for i, piece in enumerate(pieces):
+        rid = next_id + i
+        ids[piece] = rid
+        decls.append('[ext_resource type="Texture2D" path="res://%s/%s.png" id="%d_%s"]'
+                     % (parts_dir, piece, rid, piece))
+    for piece in pieces:
+        bone = mapping[piece]
+        out.append('[node name="%s" type="Sprite2D" parent="Parts"]' % piece)
+        out.append('texture = ExtResource("%d_%s")' % (ids[piece], piece))
+        out.append("position = Vector2(0, 0)")
+        out.append("centered = false")
+        out.append("z_index = %d" % z_index)
+        out.append('metadata/rig_bone = "%s"' % bone)
+        out.append("")
+    return decls, "\n".join(out)
 
 
 if __name__ == "__main__":

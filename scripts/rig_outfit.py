@@ -156,14 +156,36 @@ def align_layer(outfit: np.ndarray, body: np.ndarray) -> tuple[np.ndarray, dict]
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--body-rig", required=True)
-    ap.add_argument("--body-parts", required=True)
-    ap.add_argument("--outfit", required=True)
+    ap.add_argument("--body-rig")
+    ap.add_argument("--body-parts")
+    ap.add_argument("--outfit")
     ap.add_argument("--name", default="robe")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
     ap.add_argument("--mode", choices=["split", "overlay"], default="split")
+    ap.add_argument("--merge-into", default=None,
+                    help="copy the outfits section into this rig.json")
+    ap.add_argument("--outfit-rig", default=None,
+                    help="rig_with_outfit.json to read the outfits section from")
     args = ap.parse_args(argv)
 
+    if args.merge_into:
+        # Standalone mode: copy outfits from --outfit-rig into --merge-into so the
+        # runtime driver only ever has to read one rig file.
+        target = json.load(open(args.merge_into, encoding="utf-8"))
+        src = json.load(open(args.outfit_rig, encoding="utf-8"))
+        target["outfits"] = src.get("outfits", {})
+        with open(args.merge_into, "w", encoding="utf-8") as f:
+            json.dump(target, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        print("MERGED outfits into", args.merge_into,
+              "keys=", list(target["outfits"].keys()))
+        return 0
+
+    missing = [k for k in ("body_rig", "body_parts", "outfit", "out")
+               if not getattr(args, k)]
+    if missing:
+        ap.error("missing required arguments: " + ", ".join("--" + m.replace("_", "-")
+                                                           for m in missing))
     rig = json.load(open(args.body_rig, encoding="utf-8"))
     body_path = os.path.join(args.body_parts, "spine.png")
     body = np.array(Image.open(body_path).convert("RGBA"))

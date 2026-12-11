@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.33.4",
+  "version": "1.34.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -736,6 +736,27 @@
         "clavicle segment must span spine->shoulder but the BONE must stay at the shoulder joint",
         "neck segment must be a short 45px band or it swallows the head (87% overlap)",
         "foot bone must sit at the foot part centroid or the shoe swings off the ankle"
+      ],
+      "pipeline": {
+        "entry": "scripts/rig_pipeline.py",
+        "usage": "rig_pipeline.py --body <apose_rgba> --out DIR [--outfit <robe_rgba>]",
+        "steps": [
+          "apose",
+          "split",
+          "animate",
+          "gate",
+          "outfit",
+          "export",
+          "merge_outfit",
+          "export_outfit"
+        ],
+        "measured_seconds": 14.4,
+        "fail_fast": true,
+        "summary_file": "pipeline.json"
+      },
+      "export_pitfalls": [
+        "appended ext_resource declarations must go into the FILE HEADER (tail placement = parse error)",
+        "outfit block must use the outfit's own piece list, never the top-level body parts"
       ]
     },
     "fixes_1_32_8": [
@@ -758,6 +779,9 @@
     ],
     "fixes_1_33_4": [
       "front-view angle caps per Gemini verdict; hair/hem secondary motion; fill pass guarantees zero holes; clavicle/neck/foot joint fixes"
+    ],
+    "fixes_1_34_0": [
+      "rig_pipeline.py one-shot orchestrator (8 steps, 14.4s, fail-fast) + export --append + outfit --merge-into; end-to-end verified in Godot 4.8"
     ]
   }
 }
