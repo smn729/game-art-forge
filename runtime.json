@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.34.0",
+  "version": "1.34.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -748,16 +748,26 @@
           "outfit",
           "export",
           "merge_outfit",
-          "export_outfit"
+          "export_outfit",
+          "anim_library"
         ],
-        "measured_seconds": 14.4,
+        "measured_seconds": 16.1,
         "fail_fast": true,
         "summary_file": "pipeline.json"
       },
       "export_pitfalls": [
         "appended ext_resource declarations must go into the FILE HEADER (tail placement = parse error)",
         "outfit block must use the outfit's own piece list, never the top-level body parts"
-      ]
+      ],
+      "godot_facts_corrected": {
+        "animationplayer_works": true,
+        "correction": "the earlier 'AnimationPlayer cannot drive Bone2D.rotation' conclusion was WRONG",
+        "root_cause": "Bone2D.rest is the rest transform; assigning it makes the bone recompute its local rotation and silently overrides animated rotation",
+        "root_node_rule": "root_node resolves relative to the AnimationPlayer itself (e.g. ../.. ); '.' reports invalid root_node",
+        "tres_pitfall": "hand-written Animation .tres needs a numeric track type; the string 'value' silently loads an EMPTY library",
+        "solution": "emit build_anim_library.gd and let Godot ResourceSaver serialize anim_library.tres"
+      },
+      "driver_role": "re-project part sprites from bone world transforms only; animation is played by a real AnimationPlayer"
     },
     "fixes_1_32_8": [
       "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
@@ -782,6 +792,9 @@
     ],
     "fixes_1_34_0": [
       "rig_pipeline.py one-shot orchestrator (8 steps, 14.4s, fail-fast) + export --append + outfit --merge-into; end-to-end verified in Godot 4.8"
+    ],
+    "fixes_1_34_1": [
+      "corrected the AnimationPlayer/Bone2D conclusion; removed Bone2D.rest emission; fixed root_node; replaced hand-written .tres with a Godot-side builder"
     ]
   }
 }

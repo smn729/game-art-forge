@@ -46,8 +46,9 @@ def build_tscn(rig: dict, parts_dir: str, scene_name: str, animations: dict | No
             raise ValueError("bone hierarchy has a cycle")
 
     lines = []
-    lines.append('[gd_scene load_steps=%d format=3]' % (len(rig.get("parts", [])) + 2))
+    lines.append('[gd_scene load_steps=%d format=3]' % (len(rig.get("parts", [])) + 3))
     lines.append("")
+    lines.append('[ext_resource type="AnimationLibrary" path="res://anim_library.tres" id="99_anim"]')
     # ext_resources for part textures
     for i, part in enumerate(rig.get("parts", []), 1):
         lines.append('[ext_resource type="Texture2D" path="res://%s/%s.png" id="%d_%s"]'
@@ -75,18 +76,18 @@ def build_tscn(rig: dict, parts_dir: str, scene_name: str, animations: dict | No
             chain.reverse()
             lines.append('[node name="%s" type="Bone2D" parent="Skeleton2D/%s"]'
                          % (node_name, "/".join(chain)))
-        # Bone2D rests along +X by default; a zero-length rest gives det==0.
-        # Give every bone a unit rest transform rotated by its rest_angle so the
-        # skeleton matrix is invertible; children positions stay absolute.
-        ang = float(b.get("rest_angle_deg", 0.0)) * 3.141592653589793 / 180.0
-        c, sn = __import__("math").cos(ang), __import__("math").sin(ang)
+        # NOTE: `rest` is deliberately NOT emitted. On Bone2D, `rest` is the
+        # bone's rest transform: assigning it makes the bone recompute its local
+        # rotation from that matrix, which silently overrides any animated
+        # rotation. Emitting an identity rest is exactly why AnimationPlayer
+        # looked unable to drive Bone2D.rotation (measured 2026-12-11: the same
+        # track works on a Bone2D that never had `rest` assigned).
         if parent is None:
             rel_x, rel_y = b["x"], b["y"]
         else:
             pb = bones[parent]
             rel_x, rel_y = b["x"] - pb["x"], b["y"] - pb["y"]
         lines.append("position = Vector2(%d, %d)" % (rel_x, rel_y))
-        lines.append("rest = Transform2D(%f, %f, %f, %f, 0, 0)" % (c, sn, -sn, c))
         lines.append("")
 
     # Godot 4.8 rigid 2D skinning.
@@ -113,9 +114,15 @@ def build_tscn(rig: dict, parts_dir: str, scene_name: str, animations: dict | No
         lines.append('metadata/rig_origin = Vector2(%d, %d)' % (px, py))
         lines.append("")
 
-    if animations:
-        lines.append('[node name="AnimationPlayer" type="AnimationPlayer" parent="."]')
-        lines.append("")
+    # AnimationPlayer: root_node must be "." because track paths are authored
+    # from the rig root ("Skeleton2D/..."). A missing AnimationLibrary is fine;
+    # the pipeline runs build_anim_library.gd to produce anim_library.tres.
+    lines.append('[node name="AnimationPlayer" type="AnimationPlayer" parent="."]')
+    lines.append('root_node = NodePath(".")')
+    lines.append('libraries = {')
+    lines.append('"": ExtResource("99_anim")')
+    lines.append('}')
+    lines.append("")
 
     return "\n".join(lines) + "\n"
 

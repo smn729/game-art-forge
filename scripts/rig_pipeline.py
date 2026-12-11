@@ -130,6 +130,17 @@ def main(argv=None) -> int:
             print("\nPIPELINE FAILED at export_outfit")
             return 1
 
+    # Build the AnimationLibrary with Godot itself (hand-written .tres loads empty)
+    builder = os.path.join(args.out, "build_anim_library.gd")
+    if os.path.exists(builder):
+        godot = os.environ.get("GODOT_BIN",
+                               "/Users/sam/Applications/Godot.app/Contents/MacOS/Godot")
+        ok_b, _ = run("anim_library",
+                      [godot, "--headless", "--path", args.out,
+                       "--script", "res://build_anim_library.gd"], log)
+        if not ok_b:
+            print("\nPIPELINE WARN: anim_library build failed (scene will have no animation)")
+
     summary = {"ok": True, "steps": log, "out": args.out,
                "rig": rig_for_export,
                "parts": parts, "animations": anims,
