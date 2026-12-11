@@ -891,6 +891,10 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
 - 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
 - 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
+### 9.9 2D 骨骼流水线（2026-12-11 实测）
+- **绑骨输入必须是 A-pose（硬性前提，踩过的坑）**：站姿双臂贴身时，手臂与躯干之间没有背景像素，任何旋转都会撕裂腋下露洞——这不是算法缺陷，是输入姿态问题。流程：先用 `comfy-image-edit` 把定妆图改成 A-pose（双臂外展约 35–40°、肘直、掌心向下、手臂与躯干间有清晰背景间隙、其余完全一致），再 BiRefNet-HR 抠图。验收：alpha 剖面在手臂高度出现 3~5 个独立连通块（证明已分离）。
+- `scripts/rig_apose.py`（A-pose 专用）：逐行取手臂独立连通块圆心 → 最小二乘拟合手臂轴线 → 肩/肘/腕沿该线推出；腿部按左右半区在膝/踝高度取质心。实测比按比例猜准得多。
+- `scripts/rig_bone_split.py`：按「像素归属最近骨骼段」分区，边界落在两骨骼中垂线（解剖式），支持 A-pose rig（从骨骼层级推线段）、叶骨补合成尾段、自动识别中轴骨（torso/spine/chest/hip）。覆盖率 ~1.0001（无重叠无遗漏）。
 ### 9.9 2D 骨骼流水线（2026-12-11 最小闭环实测通过）
 - 三段脚本：`scripts/rig_split.py`（部件切分 + 关节推导 + rig.json）→ `scripts/rig_export.py`（Godot .tscn）→ `rig_driver.gd`（运行时驱动）。
 - **Godot 4.8 API 事实（实测，勿凭记忆写）**：`Sprite2D` **没有** `bone_path` 属性；`BoneAttachment2D` 类不存在；Sprite2D 挂在 Bone2D 下会继承整条骨骼链而错位。正确做法：部件 Sprite2D 留在 `Parts/` 下按画布坐标摆放，运行时脚本按 `sprite.global_transform = bone.global_transform * rest_offset` 重投影。rest_offset 在 `_ready` 里用 `bone.global_transform.affine_inverse() * sprite.global_transform` 捕获，静止姿态因此逐像素精确（实测静止/恢复帧 sha256 完全一致）。

@@ -44,10 +44,11 @@ def weight_field(mask: np.ndarray, joint_xy, radius: float) -> np.ndarray:
     yy, xx = np.mgrid[0:h, 0:w]
     jx, jy = joint_xy
     dist = np.sqrt((xx - jx) ** 2 + (yy - jy) ** 2).astype(np.float32)
-    w = np.clip(dist / max(1e-3, radius), 0.0, 1.0)
-    # smoothstep for a softer falloff
-    w = w * w * (3.0 - 2.0 * w)
-    return w
+    # Blend ONLY inside the joint band: beyond the radius the pixel follows its
+    # own bone completely (w=1). A plain dist/radius ramp made the whole part
+    # semi-follow the parent and smeared it when the limb swung out.
+    t = np.clip(1.0 - dist / max(1e-3, radius), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def main(argv=None) -> int:
@@ -55,7 +56,7 @@ def main(argv=None) -> int:
     ap.add_argument("--rig", required=True)
     ap.add_argument("--parts", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--radius-frac", type=float, default=0.035,
+    ap.add_argument("--radius-frac", type=float, default=0.020,
                     help="blend radius as a fraction of body height")
     args = ap.parse_args(argv)
 

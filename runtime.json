@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.9",
+  "version": "1.33.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -624,13 +624,22 @@
         "shader": "rig_blend.gdshader, src = mix(T_own^-1(T_parent(p)), p, w)",
         "driver_pitfall": "detect deformation by comparing live global_transform with captured rest, NOT bone.rotation",
         "limit": "rectangular cut edges still show hard edges outside joints; anatomical curve cut or triangle-mesh weights not implemented"
-      }
+      },
+      "apose_requirement": {
+        "why": "arms-down pose has no gap between arm and torso; any rotation tears the armpit",
+        "how": "comfy-image-edit to A-pose (arms out 35-40deg, elbows straight, palms down, clear gap), then BiRefNet-HR matte",
+        "verify": "alpha profile shows 3-5 separate connected runs at arm height"
+      },
+      "apose_script": "scripts/rig_apose.py: arm-axis least-squares fit -> shoulder/elbow/wrist"
     },
     "fixes_1_32_8": [
       "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
     ],
     "fixes_1_32_9": [
       "rig_blend.py + rig_blend.gdshader implemented and verified; documented driver pitfall and remaining rigid-edge limit"
+    ],
+    "fixes_1_33_0": [
+      "A-pose hard requirement discovered and implemented; rig_apose.py + bone-split A-pose support; armpit tearing eliminated"
     ]
   }
 }
