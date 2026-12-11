@@ -903,7 +903,10 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - **刚性部件必须关节重叠**：切分时相邻部件在关节处互相重叠约 1.4% 身高（实测 25px/1788px），否则旋转即露洞。`rig_split.py` 已内置 `OV`。覆盖率会因此 >1（实测 1.099），属预期。
 - **关节混合（已实现）**：`scripts/rig_blend.py` 生成每部件到关节的距离权重场（smoothstep，半径默认 3.5% 身高），`rig_blend.gdshader` 按 `src = mix(T_own^-1(T_parent(p)), p, w)` 做像素级混合。驱动端判断"是否变形"必须比较**当前 global_transform 与 rest 捕获**，不能用 `bone.rotation`（rest 旋转在 rest 矩阵里，rotation 属性恒为 0——踩过）。
 - **当前能力边界（实测，勿夸大）**：刚性 + 1.4% 关节重叠 + 混合 shader 可让躯干/大腿接缝平滑、肩部摆动自然（跨步帧与静止帧平均像素差 1.626）；但部件外缘在关节外侧仍有可见硬边与细缝，因为切分边界是矩形而非解剖曲线。要彻底消除需按解剖轮廓切分或引入三角网格权重，**尚未实现**。
-- 验收：静止帧 sha256 幂等 + 跨步帧像素差 >1 + 覆盖率 1.0~1.1 + Godot 加载零 ERROR。
+- **动画（`scripts/rig_animate.py`）**：idle 48f/2s、walk 24f/1s、run 18f/0.75s 模板，骨骼旋转关键帧 + root 起伏；输出 `animations.json`（引擎无关）与 Godot `AnimationLibrary`。循环接缝比实测 idle 1.0 / walk 1.25 / run 1.07（门禁 ≤3）。A-pose 手臂外展约 40°，需 `POSE_OFFSET` 左臂 -38°、右臂 +38° 才能垂下（Godot 2D 顺时针为正）。
+- **Godot 4.8 硬事实（踩坑，勿再试）**：`AnimationPlayer` 的 value 轨道**驱动不了 `Bone2D.rotation`**（`rotation` 的 usage=6 不含可动画标志，`transform` 轨道也无效）；`root_node` 设 `..` 或绝对路径都报 invalid。正确做法：**不用 AnimationPlayer**，由 `rig_driver.gd` 自读 `animations.json`、按 phase 采样关键帧、直接写 `bone.rotation` 后重投影部件——确定性且版本无关。
+- 已知缺陷（未解决）：骨骼段切分在手臂外缘切出斜角，动画时上臂外侧出现三角形尖刺；腿部大幅摆动有尖角穿插。
+- 验收：静止帧 sha256 幂等 + 跨步帧像素差 >1 + 覆盖率 1.0~1.1 + Godot 加载零 ERROR + 循环接缝比 ≤3。
 - 验收：静止帧 sha256 幂等 + 跨步帧变化 + 覆盖率≈1.0~1.1 + Godot 加载零 ERROR。
 
 ### 9.8 2D 骨骼身体/服装分层（2026-12-11 定案）

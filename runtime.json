@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.33.0",
+  "version": "1.33.1",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -630,7 +630,24 @@
         "how": "comfy-image-edit to A-pose (arms out 35-40deg, elbows straight, palms down, clear gap), then BiRefNet-HR matte",
         "verify": "alpha profile shows 3-5 separate connected runs at arm height"
       },
-      "apose_script": "scripts/rig_apose.py: arm-axis least-squares fit -> shoulder/elbow/wrist"
+      "apose_script": "scripts/rig_apose.py: arm-axis least-squares fit -> shoulder/elbow/wrist",
+      "animation": {
+        "script": "scripts/rig_animate.py",
+        "templates": {
+          "idle": "48f/2.0s",
+          "walk": "24f/1.0s",
+          "run": "18f/0.75s"
+        },
+        "seam_ratio_measured": {
+          "idle": 1.0,
+          "walk": 1.25,
+          "run": 1.07,
+          "gate": 3.0
+        },
+        "pose_offset": "A-pose arms ~40deg out; left -38, right +38 (Godot 2D clockwise positive)",
+        "godot_fact": "AnimationPlayer value tracks CANNOT drive Bone2D.rotation in 4.8 (usage=6, no animate flag; transform track also inert; root_node .. invalid). Driver evaluates animations.json itself.",
+        "known_defect": "triangular spikes on upper arm from bone-segment cut angles; leg crossings at large swing"
+      }
     },
     "fixes_1_32_8": [
       "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
@@ -640,6 +657,9 @@
     ],
     "fixes_1_33_0": [
       "A-pose hard requirement discovered and implemented; rig_apose.py + bone-split A-pose support; armpit tearing eliminated"
+    ],
+    "fixes_1_33_1": [
+      "rig_animate.py idle/walk/run templates verified in Godot 4.8; documented AnimationPlayer/Bone2D incompatibility and the self-evaluating driver workaround"
     ]
   }
 }
