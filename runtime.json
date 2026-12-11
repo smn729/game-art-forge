@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.33.3",
+  "version": "1.33.4",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -691,7 +691,52 @@
           "clavicle spans trapezius so its centroid is inboard -> separate lateral tolerance",
           "wrist must come from the outermost hand run, not the arm fit extrapolation"
         ]
-      }
+      },
+      "front_view_angles": {
+        "verdict": ".omo/drafts/2d-rig-anim-front-view-verdict-2026-12-11.md",
+        "reason": "front view Z-rotation reads as sideways scissoring; large angles cross the legs into an X",
+        "walk": {
+          "thigh": 8,
+          "shin": 6.5,
+          "foot": 2.5
+        },
+        "run": {
+          "thigh": 15,
+          "shin": 11,
+          "foot": 2.5
+        },
+        "frames": {
+          "idle": 48,
+          "walk": 24,
+          "run": 18
+        }
+      },
+      "secondary": {
+        "bones": [
+          "hair",
+          "hem"
+        ],
+        "hair_split": "colour (bright + sat<0.10) from the body layer",
+        "formula": "follower samples driver at (phase - lag) * amplitude",
+        "config": {
+          "hair": [
+            "head",
+            0.1,
+            1.6
+          ],
+          "hem": [
+            "spine",
+            0.14,
+            1.2
+          ]
+        }
+      },
+      "split_fill": "multi-source BFS assigns unowned silhouette pixels to the nearest part; coverage always 1.0",
+      "pitfalls_extra": [
+        "clavicle segment must span spine->shoulder but the BONE must stay at the shoulder joint",
+        "neck segment must be a short 45px band or it swallows the head (87% overlap)",
+        "foot bone must sit at the foot part centroid or the shoe swings off the ankle"
+      ]
     },
     "fixes_1_32_8": [
       "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
@@ -710,6 +755,9 @@
     ],
     "fixes_1_33_3": [
       "rig_gate.py four hard gates all PASS on mage; documented the three gate-design pitfalls"
+    ],
+    "fixes_1_33_4": [
+      "front-view angle caps per Gemini verdict; hair/hem secondary motion; fill pass guarantees zero holes; clavicle/neck/foot joint fixes"
     ]
   }
 }

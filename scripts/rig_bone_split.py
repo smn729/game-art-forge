@@ -107,7 +107,7 @@ def build_segments(lm: dict, geom: dict, alpha: np.ndarray) -> dict:
 
 
 def assign_parts(alpha: np.ndarray, segments: dict, side_split: bool = True,
-                 arm_grow: int = 0) -> dict:
+                 arm_grow: int = 0, rgba_rgb=None) -> dict:
     """Each silhouette pixel goes to the bone whose segment is closest.
 
     Left/right limbs are gated by the centre line so a leg never claims pixels
@@ -135,6 +135,8 @@ def assign_parts(alpha: np.ndarray, segments: dict, side_split: bool = True,
     if trunk is None:
         trunk = min(segments, key=lambda k: abs(segments[k][2] - segments[k][0]))
     cx = segments[trunk][0]
+    y_shoulder_line = min((v[1] for k, v in segments.items()
+                           if k.startswith("shoulder_")), default=600)
 
     for i, name in enumerate(names):
         ax, ay, bx, by = segments[name]
@@ -153,6 +155,65 @@ def assign_parts(alpha: np.ndarray, segments: dict, side_split: bool = True,
         m = (label == i) & solid
         if m.any():
             masks[name] = m
+
+    # Hair is a COLOUR region, not a bone region: silver strands run over the
+    # shoulders and torso, so nearest-bone assignment scatters them into head,
+    # neck and spine. Re-cut by brightness so one hair bone drives one part.
+    if "hair" in segments or True:
+        rgb = rgba_rgb
+        if rgb is not None:
+            bright = rgb.mean(axis=2) > 150
+            # silver = bright AND low saturation (hair, not skin/white cloth)
+            mx = rgb.max(axis=2).astype(np.float32)
+            mn = rgb.min(axis=2).astype(np.float32)
+            sat = (mx - mn) / np.maximum(mx, 1.0)
+            # tighter: silver hair is bright AND very low saturation; the face
+            # and the white bodysuit highlights fall outside this band
+            hair_px = bright & (sat < 0.10) & solid
+            if hair_px.sum() > 2000:
+                # Only take hair pixels that are NOT the face/skin: skin has a
+                # warm hue, hair is neutral silver. Also keep the taken region
+                # connected to the top of the head so stray bright specks on the
+                # body are not stolen (that is what punched a hole in the head).
+                head_region = masks.get("head", np.zeros_like(solid))
+                above_shoulder = np.zeros_like(solid)
+                above_shoulder[: int(y_shoulder_line), :] = True
+                take = hair_px & (head_region | above_shoulder)
+                for k in list(masks):
+                    masks[k] = masks[k] & ~take
+                masks["hair"] = take
+
+    # Guarantee full coverage: any silhouette pixel no part claimed is handed to
+    # the nearest claimed pixel. Without this, colour-based hair extraction and
+    # short bone segments both punch holes (measured 28k px in the head band).
+    owned = np.zeros_like(solid)
+    for m in masks.values():
+        owned |= m
+    missing = solid & ~owned
+    if missing.any() and masks:
+        # multi-source BFS by iterative dilation: cheap and exact for a 2048 grid
+        filled = owned.copy()
+        names_arr = list(masks.keys())
+        label = np.zeros(solid.shape, dtype=np.int16)
+        for i, n in enumerate(names_arr, 1):
+            label[masks[n]] = i
+        while True:
+            newly = missing & ~filled
+            if not newly.any():
+                break
+            shifted = np.zeros_like(label)
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                src = np.roll(np.roll(label, dy, axis=0), dx, axis=1)
+                take = (shifted == 0) & (src != 0) & newly
+                shifted[take] = src[take]
+            grew = shifted != 0
+            if not grew.any():
+                break
+            label[grew] = shifted[grew]
+            filled |= grew
+        for i, n in enumerate(names_arr, 1):
+            masks[n] = masks[n] | (label == i) & missing
+        owned = filled
 
     if arm_grow > 0:
         # grow each arm part toward the torso so the armpit keeps coverage
@@ -232,6 +293,26 @@ def segments_from_bones(rig: dict) -> dict:
             continue
         if name in ("chest",):
             continue
+        if name.startswith("shoulder_"):
+            # clavicle: from the spine centreline out to the shoulder joint, so
+            # the trapezius band is actually owned (a zero-length segment leaves
+            # a hole measured at ~28k px)
+            sp = bones.get("spine") or bones.get("chest")
+            x_in = sp["x"] if sp else b["x"]
+            segs[name] = (x_in, b["y"], b["x"], b["y"])
+            continue
+        if name == "neck":
+            # Neck is a short collar band between the head bone and the shoulder
+            # line. Its natural segment (neck origin -> head origin) is only ~35px
+            # yet still swallows the whole head because the head's own tail runs
+            # upward from the same point; keep neck a SHORT segment anchored at
+            # the shoulder line instead so the head keeps its pixels.
+            # extend 45px ABOVE the head bone's origin (smaller y), which is the
+            # collar band; anchoring at head.y alone leaves neck a 35px stub that
+            # still steals head pixels via the nearest-segment rule.
+            hb = bones.get("head")
+            y_top = (hb["y"] - 45) if hb else (b["y"] - 45)
+            segs[name] = (b["x"], b["y"], b["x"], y_top)
             continue
         kids = children.get(name)
         if kids:
@@ -246,6 +327,7 @@ def segments_from_bones(rig: dict) -> dict:
         dx = b["x"] - parent["x"]
         dy = b["y"] - parent["y"]
         if name in ("head",):
+            # head owns everything above the neck: give it a long tail upward
             segs[name] = (b["x"], b["y"], b["x"], max(0, b["y"] - 220))
         elif name.startswith("hand"):
             segs[name] = (b["x"], b["y"], b["x"] + int(dx * 0.8), b["y"] + int(dy * 0.8))
@@ -284,7 +366,8 @@ def main(argv=None) -> int:
         from rig_split import cut_masks
         _, geom = cut_masks(alpha, lm)
         segments = build_segments(lm, geom, alpha)
-    masks = assign_parts(alpha, segments, arm_grow=args.arm_grow)
+    masks = assign_parts(alpha, segments, arm_grow=args.arm_grow,
+                         rgba_rgb=rgba[:, :, :3].astype(np.int16))
     parts_dir = os.path.join(args.out, "parts")
     saved = save_parts(rgba, masks, parts_dir)
 
@@ -303,7 +386,24 @@ def main(argv=None) -> int:
         for b in rig["bones"]:
             if b["name"] in segments:
                 ax, ay, bx, by = segments[b["name"]]
-                b["x"], b["y"] = int(round(ax)), int(round(ay))
+                # The clavicle SEGMENT starts at the spine (so it owns the
+                # trapezius band), but the BONE must stay at the shoulder joint.
+                # Writing the segment origin into the bone moved the joint to the
+                # body centre (gate: 141px lateral error).
+                if b["name"].startswith("shoulder_"):
+                    b["x"], b["y"] = int(round(bx)), int(round(by))
+                else:
+                    b["x"], b["y"] = int(round(ax)), int(round(ay))
+        # Overlay and extremity bones sit at their own part centroid so the
+        # joint really lands inside the part it drives; must run AFTER the loop
+        # above. Feet in particular: pivoting at a bone x that differs from the
+        # foot's centroid swings the shoe off the ankle.
+        for overlay in ("hair", "hem", "foot_l", "foot_r"):
+            if overlay in masks and masks[overlay].any():
+                oy, ox = np.where(masks[overlay])
+                for b in rig["bones"]:
+                    if b["name"] == overlay:
+                        b["x"], b["y"] = int(ox.mean()), int(oy.mean())
         with open(args.rig, "w", encoding="utf-8") as f:
             json.dump(rig, f, indent=2, ensure_ascii=False)
             f.write("\n")

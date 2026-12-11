@@ -62,7 +62,7 @@ def fit_line(pts):
     return float(a), float(b), float(ys.min()), float(ys.max())
 
 
-def detect(alpha):
+def detect(alpha, alpha_rgb=None, rgb_ok: bool = False):
     ys, xs = np.where(alpha > 32)
     y0, y1 = int(ys.min()), int(ys.max())
     H = y1 - y0
@@ -148,8 +148,22 @@ def detect(alpha):
             "ankle": leg_center(side, y_ankle - 30, y_ankle + 30),
         }
 
+    # hair centroid (bright, low-saturation pixels) for the hair bone
+    hair_cx, hair_cy = cx, ys - int(0.02 * H)
+    if rgb_ok:
+        rgb = alpha_rgb
+        bright = rgb.mean(axis=2) > 150
+        mx = rgb.max(axis=2).astype(np.float32)
+        mn = rgb.min(axis=2).astype(np.float32)
+        sat = (mx - mn) / np.maximum(mx, 1.0)
+        hp = bright & (sat < 0.10) & (alpha > 32)
+        if hp.sum() > 2000:
+            hy, hx = np.where(hp)
+            hair_cx, hair_cy = int(hx.mean()), int(hy.mean())
+
     return {
         "cx": cx, "y0": y0, "y1": y1, "height": H,
+        "hair_cx": hair_cx, "hair_cy": hair_cy,
         "y_shoulder": y_shoulder, "y_hip": y_hip, "y_knee": y_knee,
         "y_ankle": y_ankle, "y_elbow": y_elbow, "y_wrist": y_wrist,
         "sh_l": (sh_x_l, y_shoulder), "sh_r": (sh_x_r, y_shoulder),
@@ -179,6 +193,12 @@ def build_rig(info):
         bone("shoulder_r", "chest", info["sh_r"][0], info["sh_r"][1]),
         bone("neck", "chest", cx, ys),
         bone("head", "neck", cx, ys - int(0.02 * info["height"])),
+        # secondary bones: hair follows the head, hem follows the hips
+        # hair: place the bone at the hair region's centroid so the joint sits
+        # inside the hair part (gate: nearest part pixel <= 12px)
+        bone("hair", "head", int(info.get("hair_cx", cx)),
+             int(info.get("hair_cy", ys - int(0.02 * info["height"])))),
+        bone("hem", "hip", cx, yh),
         bone("arm_upper_l", "shoulder_l", info["sh_l"][0], info["sh_l"][1]),
         bone("arm_fore_l", "arm_upper_l", info["el_l"][0], info["el_l"][1]),
         bone("hand_l", "arm_fore_l", info["wr_l"][0], info["wr_l"][1]),
@@ -193,7 +213,7 @@ def build_rig(info):
         bone("foot_r", "shin_r", info["leg_x"]["r"]["ankle"], ya),
     ]
     part_to_bone = {
-        "head": "head", "hair": "head", "torso": "spine",
+        "head": "head", "hair": "hair", "hem": "hem", "torso": "spine",
         "shoulder_l": "shoulder_l", "shoulder_r": "shoulder_r",
         "arm_upper_l": "arm_upper_l", "arm_fore_l": "arm_fore_l", "hand_l": "hand_l",
         "arm_upper_r": "arm_upper_r", "arm_fore_r": "arm_fore_r", "hand_r": "hand_r",
@@ -211,7 +231,7 @@ def main(argv=None):
 
     rgba = np.array(Image.open(args.body).convert("RGBA"))
     alpha = rgba[:, :, 3]
-    info = detect(alpha)
+    info = detect(alpha, rgba[:, :, :3].astype(np.int16), True)
     rig = build_rig(info)
     rig["canvas"] = [int(alpha.shape[1]), int(alpha.shape[0])]
     rig["landmarks"] = {k: (list(v) if isinstance(v, tuple) else v)

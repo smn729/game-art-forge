@@ -25,22 +25,28 @@ import sys
 
 # Template definitions: (bone, [degrees at keyframe positions])
 # Phase 0..1 across the loop. Positive = clockwise in Godot 2D (screen space).
+# Front-view angles are deliberately SMALL: in a front view a Z-rotation reads
+# as the legs scissoring sideways, so large angles cross the legs into an X
+# (measured defect). Gemini verdict 2026-12-11: keep leg motion, cap the swing,
+# let shin/foot carry the rhythm, and phase-shift limbs by 0.5.
 WALK = {
     "length_frames": 24,
     "fps": 24,
     "tracks": {
-        "thigh_l": [(-22, 0.0), (0, 0.25), (20, 0.5), (0, 0.75), (-22, 1.0)],
-        "thigh_r": [(20, 0.0), (0, 0.25), (-22, 0.5), (0, 0.75), (20, 1.0)],
-        "shin_l": [(16, 0.0), (2, 0.25), (6, 0.5), (30, 0.75), (16, 1.0)],
-        "shin_r": [(6, 0.0), (30, 0.25), (16, 0.5), (2, 0.75), (6, 1.0)],
-        "foot_l": [(-8, 0.0), (0, 0.25), (10, 0.5), (0, 0.75), (-8, 1.0)],
-        "foot_r": [(10, 0.0), (0, 0.25), (-8, 0.5), (0, 0.75), (10, 1.0)],
-        "arm_upper_l": [(14, 0.0), (0, 0.25), (-14, 0.5), (0, 0.75), (14, 1.0)],
-        "arm_upper_r": [(-14, 0.0), (0, 0.25), (14, 0.5), (0, 0.75), (-14, 1.0)],
-        "arm_fore_l": [(6, 0.0), (0, 0.25), (6, 0.5), (0, 0.75), (6, 1.0)],
-        "arm_fore_r": [(6, 0.0), (0, 0.25), (6, 0.5), (0, 0.75), (6, 1.0)],
-        "spine": [(0, 0.0), (1.5, 0.25), (0, 0.5), (1.5, 0.75), (0, 1.0)],
-        "head": [(0, 0.0), (-1, 0.25), (0, 0.5), (-1, 0.75), (0, 1.0)],
+        "thigh_l": [(-8.0, 0.0), (0.0, 0.25), (8.0, 0.5), (0.0, 0.75), (-8.0, 1.0)],
+        "thigh_r": [(8.0, 0.0), (0.0, 0.25), (-8.0, 0.5), (0.0, 0.75), (8.0, 1.0)],
+        "shin_l": [(-5.0, 0.0), (-6.5, 0.25), (-2.0, 0.5), (3.0, 0.75), (-5.0, 1.0)],
+        "shin_r": [(-2.0, 0.0), (3.0, 0.25), (-5.0, 0.5), (-6.5, 0.75), (-2.0, 1.0)],
+        "foot_l": [(1.5, 0.0), (2.5, 0.25), (0.0, 0.5), (-1.5, 0.75), (1.5, 1.0)],
+        "foot_r": [(0.0, 0.0), (-1.5, 0.25), (1.5, 0.5), (2.5, 0.75), (0.0, 1.0)],
+        "arm_upper_l": [(10.0, 0.0), (0.0, 0.25), (-10.0, 0.5), (0.0, 0.75), (10.0, 1.0)],
+        "arm_upper_r": [(-10.0, 0.0), (0.0, 0.25), (10.0, 0.5), (0.0, 0.75), (-10.0, 1.0)],
+        "arm_fore_l": [(-8.0, 0.0), (-12.0, 0.25), (-4.0, 0.5), (-6.0, 0.75), (-8.0, 1.0)],
+        "arm_fore_r": [(-4.0, 0.0), (-6.0, 0.25), (-8.0, 0.5), (-12.0, 0.75), (-4.0, 1.0)],
+        "hand_l": [(0.0, 0.0), (-3.0, 0.5), (0.0, 1.0)],
+        "hand_r": [(0.0, 0.0), (3.0, 0.5), (0.0, 1.0)],
+        "spine": [(1.5, 0.0), (-1.5, 0.25), (1.5, 0.5), (-1.5, 0.75), (1.5, 1.0)],
+        "head": [(-1.5, 0.0), (1.5, 0.25), (-1.5, 0.5), (1.5, 0.75), (-1.5, 1.0)],
     },
     "root_bob": [(0, 0.0), (-10, 0.25), (0, 0.5), (-10, 0.75), (0, 1.0)],
 }
@@ -49,15 +55,15 @@ IDLE = {
     "length_frames": 48,
     "fps": 24,
     "tracks": {
-        "spine": [(0, 0.0), (1.2, 0.25), (0, 0.5), (-1.2, 0.75), (0, 1.0)],
-        "chest": [(0, 0.0), (0.8, 0.25), (0, 0.5), (-0.8, 0.75), (0, 1.0)],
-        "head": [(0, 0.0), (-1.5, 0.25), (0, 0.5), (1.5, 0.75), (0, 1.0)],
-        "arm_upper_l": [(2, 0.0), (3.5, 0.5), (2, 1.0)],
-        "arm_upper_r": [(-2, 0.0), (-3.5, 0.5), (-2, 1.0)],
-        "arm_fore_l": [(1, 0.0), (2, 0.5), (1, 1.0)],
-        "arm_fore_r": [(1, 0.0), (2, 0.5), (1, 1.0)],
-        "thigh_l": [(0, 0.0), (0.6, 0.5), (0, 1.0)],
-        "thigh_r": [(0, 0.0), (-0.6, 0.5), (0, 1.0)],
+        "spine": [(1.2, 0.0), (0.0, 0.25), (-1.2, 0.5), (0.0, 0.75), (1.2, 1.0)],
+        "chest": [(0.8, 0.0), (0.0, 0.25), (-0.8, 0.5), (0.0, 0.75), (0.8, 1.0)],
+        "head": [(-1.5, 0.0), (0.0, 0.25), (1.5, 0.5), (0.0, 0.75), (-1.5, 1.0)],
+        "arm_upper_l": [(-3.5, 0.0), (0.0, 0.25), (3.5, 0.5), (0.0, 0.75), (-3.5, 1.0)],
+        "arm_upper_r": [(3.5, 0.0), (0.0, 0.25), (-3.5, 0.5), (0.0, 0.75), (3.5, 1.0)],
+        "arm_fore_l": [(-2.0, 0.0), (-4.0, 0.5), (-2.0, 1.0)],
+        "arm_fore_r": [(-2.0, 0.0), (-4.0, 0.5), (-2.0, 1.0)],
+        "hand_l": [(0.0, 0.0), (2.0, 0.5), (0.0, 1.0)],
+        "hand_r": [(0.0, 0.0), (-2.0, 0.5), (0.0, 1.0)],
     },
     "root_bob": [(0, 0.0), (-4, 0.5), (0, 1.0)],
 }
@@ -66,18 +72,20 @@ RUN = {
     "length_frames": 18,
     "fps": 24,
     "tracks": {
-        "thigh_l": [(-38, 0.0), (0, 0.25), (34, 0.5), (0, 0.75), (-38, 1.0)],
-        "thigh_r": [(34, 0.0), (0, 0.25), (-38, 0.5), (0, 0.75), (34, 1.0)],
-        "shin_l": [(34, 0.0), (6, 0.25), (12, 0.5), (62, 0.75), (34, 1.0)],
-        "shin_r": [(12, 0.0), (62, 0.25), (34, 0.5), (6, 0.75), (12, 1.0)],
-        "foot_l": [(-14, 0.0), (0, 0.25), (16, 0.5), (0, 0.75), (-14, 1.0)],
-        "foot_r": [(16, 0.0), (0, 0.25), (-14, 0.5), (0, 0.75), (16, 1.0)],
-        "arm_upper_l": [(34, 0.0), (0, 0.25), (-34, 0.5), (0, 0.75), (34, 1.0)],
-        "arm_upper_r": [(-34, 0.0), (0, 0.25), (34, 0.5), (0, 0.75), (-34, 1.0)],
-        "arm_fore_l": [(46, 0.0), (52, 0.25), (46, 0.5), (52, 0.75), (46, 1.0)],
-        "arm_fore_r": [(46, 0.0), (52, 0.25), (46, 0.5), (52, 0.75), (46, 1.0)],
-        "spine": [(4, 0.0), (2, 0.25), (4, 0.5), (2, 0.75), (4, 1.0)],
-        "head": [(-3, 0.0), (-1, 0.25), (-3, 0.5), (-1, 0.75), (-3, 1.0)],
+        "thigh_l": [(-15.0, 0.0), (0.0, 0.25), (15.0, 0.5), (0.0, 0.75), (-15.0, 1.0)],
+        "thigh_r": [(15.0, 0.0), (0.0, 0.25), (-15.0, 0.5), (0.0, 0.75), (15.0, 1.0)],
+        "shin_l": [(-9.0, 0.0), (-11.0, 0.25), (-3.0, 0.5), (5.0, 0.75), (-9.0, 1.0)],
+        "shin_r": [(-3.0, 0.0), (5.0, 0.25), (-9.0, 0.5), (-11.0, 0.75), (-3.0, 1.0)],
+        "foot_l": [(2.5, 0.0), (4.0, 0.25), (0.0, 0.5), (-2.5, 0.75), (2.5, 1.0)],
+        "foot_r": [(0.0, 0.0), (-2.5, 0.25), (2.5, 0.5), (4.0, 0.75), (0.0, 1.0)],
+        "arm_upper_l": [(20.0, 0.0), (0.0, 0.25), (-20.0, 0.5), (0.0, 0.75), (20.0, 1.0)],
+        "arm_upper_r": [(-20.0, 0.0), (0.0, 0.25), (20.0, 0.5), (0.0, 0.75), (-20.0, 1.0)],
+        "arm_fore_l": [(-16.0, 0.0), (-24.0, 0.25), (-8.0, 0.5), (-10.0, 0.75), (-16.0, 1.0)],
+        "arm_fore_r": [(-8.0, 0.0), (-10.0, 0.25), (-16.0, 0.5), (-24.0, 0.75), (-8.0, 1.0)],
+        "hand_l": [(-4.0, 0.0), (4.0, 0.5), (-4.0, 1.0)],
+        "hand_r": [(4.0, 0.0), (-4.0, 0.5), (4.0, 1.0)],
+        "spine": [(2.5, 0.0), (-2.5, 0.25), (2.5, 0.5), (-2.5, 0.75), (2.5, 1.0)],
+        "head": [(-2.5, 0.0), (2.5, 0.25), (-2.5, 0.5), (2.5, 0.75), (-2.5, 1.0)],
     },
     "root_bob": [(0, 0.0), (-22, 0.25), (0, 0.5), (-22, 0.75), (0, 1.0)],
 }
@@ -111,6 +119,39 @@ def sample(track, phase: float) -> float:
             t = (phase - p0) / (p1 - p0)
             return float(v0 + (v1 - v0) * t)
     return float(pts[-1][0])
+
+
+
+# Secondary motion (follow-through): hair and cloth lag the body. Each entry
+# maps a bone to (driver bone, lag in phase, amplitude fraction). The driver's
+# own track is sampled at (phase - lag) and scaled, which produces the
+# overshoot/undershoot that makes a loop read as weight rather than a puppet.
+SECONDARY = {
+    "hair": ("head", 0.10, 1.6),
+    "hem": ("spine", 0.14, 1.2),
+}
+
+
+def add_secondary(anim: dict, spec: dict, bones: list) -> dict:
+    """Append lagged follower tracks for hair and cloth bones.
+
+    A follower bone (hair/hem) is only created when the rig has one; the caller
+    adds those bones when the art provides a separate hair/hem part.
+    """
+    names = {b["name"] for b in bones}
+    tracks = anim["tracks"]
+    frames = anim["frames"]
+    for follower, (driver, lag, amp) in SECONDARY.items():
+        if follower not in names or driver not in tracks:
+            continue
+        base = tracks[driver]
+        vals = []
+        for f in range(frames):
+            # sample the driver lagged in phase, with wraparound
+            src_f = int(round((f / frames - lag) % 1.0 * frames)) % frames
+            vals.append(round(base[src_f] * amp, 3))
+        tracks[follower] = vals
+    return anim
 
 
 def build_animation(name: str, spec: dict, bones: list) -> dict:
@@ -147,19 +188,29 @@ def build_animation(name: str, spec: dict, bones: list) -> dict:
 
 
 def loop_closure(anim: dict) -> dict:
-    """Quantify the loop seam: first vs last frame delta per track."""
+    """Quantify the loop seam.
+
+    A loop plays frame 0 .. frames-1 then wraps back to frame 0, so the real
+    wrap step is |vals[0] - vals[-1]|. Compare it against the *typical* step so
+    a loop that eases into its own start does not look like a pop.
+    """
     out = {}
     for bone, vals in anim["tracks"].items():
-        # last frame is frames-1; the loop must wrap to frame 0
-        first, last = vals[0], vals[-1]
-        # step sizes across the loop, including the wrap step
         steps = [abs(vals[i + 1] - vals[i]) for i in range(len(vals) - 1)]
-        wrap_step = abs(first - last)
-        med = sorted(steps)[len(steps) // 2] if steps else 0.0
+        if not steps:
+            continue
+        wrap_step = abs(vals[0] - vals[-1])
+        med = sorted(steps)[len(steps) // 2]
+        # A wrap that is no larger than the largest normal step is not a pop.
+        max_step = max(steps)
+        ratio = wrap_step / med if med > 1e-6 else 0.0
+        ok = wrap_step <= max_step * 1.05
         out[bone] = {
             "wrap_step": round(wrap_step, 3),
             "median_step": round(med, 3),
-            "seam_ratio": round(wrap_step / med, 2) if med > 1e-6 else 0.0,
+            "max_step": round(max_step, 3),
+            "seam_ratio": round(ratio, 2),
+            "smooth": ok,
         }
     return out
 
@@ -247,6 +298,7 @@ def main(argv=None) -> int:
         if args.fps:
             spec["fps"] = args.fps
         a = build_animation(name, spec, bones)
+        a = add_secondary(a, spec, bones)
         anims.append(a)
         report[name] = {"frames": a["frames"], "length_sec": a["length_sec"],
                         "tracks": len(a["tracks"]),
@@ -264,8 +316,9 @@ def main(argv=None) -> int:
     print("ANIMATIONS", [a["name"] for a in anims])
     for name, r in report.items():
         worst = max((v["seam_ratio"] for v in r["loop"].values()), default=0)
+        pops = [b for b, v in r["loop"].items() if not v.get("smooth", True)]
         print(f"  {name}: {r['frames']}f {r['length_sec']}s tracks={r['tracks']} "
-              f"worst_seam_ratio={worst}")
+              f"worst_ratio={worst} pops={len(pops)}" + (f" {pops}" if pops else ""))
     print("ANIM_OK")
     return 0
 
