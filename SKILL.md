@@ -897,7 +897,9 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - **.tscn 骨骼父路径必须写完整链** `Skeleton2D/root/hip/...`；只写直接父名会让 Godot 只加载前两级（实测只有 root+hip 被创建）。
 - **部件贴图是全画布尺寸**（2048² 透明图，只有该部件像素不透明），Sprite2D 位置必须 (0,0)，不是部件 bbox 原点。
 - **刚性部件必须关节重叠**：切分时相邻部件在关节处互相重叠约 1.4% 身高（实测 25px/1788px），否则旋转即露洞。`rig_split.py` 已内置 `OV`。覆盖率会因此 >1（实测 1.099），属预期。
-- **刚性方案的已知边界（实测）**：重叠能消除大部分空洞，但大幅摆臂/抬腿时关节处仍有硬边与细缝。刚性适合跑通链路与轻动作；大幅动作需网格变形（权重+三角化）或关节补片贴图，未实现前不得宣称可交付。
+- **关节混合（已实现）**：`scripts/rig_blend.py` 生成每部件到关节的距离权重场（smoothstep，半径默认 3.5% 身高），`rig_blend.gdshader` 按 `src = mix(T_own^-1(T_parent(p)), p, w)` 做像素级混合。驱动端判断"是否变形"必须比较**当前 global_transform 与 rest 捕获**，不能用 `bone.rotation`（rest 旋转在 rest 矩阵里，rotation 属性恒为 0——踩过）。
+- **当前能力边界（实测，勿夸大）**：刚性 + 1.4% 关节重叠 + 混合 shader 可让躯干/大腿接缝平滑、肩部摆动自然（跨步帧与静止帧平均像素差 1.626）；但部件外缘在关节外侧仍有可见硬边与细缝，因为切分边界是矩形而非解剖曲线。要彻底消除需按解剖轮廓切分或引入三角网格权重，**尚未实现**。
+- 验收：静止帧 sha256 幂等 + 跨步帧像素差 >1 + 覆盖率 1.0~1.1 + Godot 加载零 ERROR。
 - 验收：静止帧 sha256 幂等 + 跨步帧变化 + 覆盖率≈1.0~1.1 + Godot 加载零 ERROR。
 
 ### 9.8 2D 骨骼身体/服装分层（2026-12-11 定案）
@@ -906,7 +908,7 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
   身体层 prompt 要点：Remove the long outer robe and wide sleeves entirely / Keep only the same woman's body underneath / fitted dark underlayer bodysuit covering torso and legs / same face and same standing pose / full body head to toe visible；
   服装层 prompt 要点：Show only the outer garment as a separate object / empty hollow garment shell with no body inside / front view, flat lay, centered。
 - 生成后各自 BiRefNet-HR 语义抠图（§6.4 只出 alpha、原分辨率不缩放），入档 `07_rig_layers/`（body_layer_raw/rgba、robe_layer_raw/rgba、对照图）。
-- 反例留档：Qwen-Image-Layered 需要官方 `qwen_image_layered_bf16.safetensors`(40.9G) 或 `fp8mixed`(20.5G)；非官方 GGUF 量化实测 861s 出紫噪全损，不可用。ModelScope 取官方：`https://modelscope.cn/models/Comfy-Org/Qwen-Image-Layered_ComfyUI/resolve/master/split_files/diffusion_models/qwen_image_layered_fp8mixed.safetensors`。
+- 反例留档（2026-12-11 复验，勿再尝试）：Qwen-Image-Layered 的 GGUF 量化版本**内容不是 layered 模型**——ModelScope unsloth 的 Q5_K_M(15G) 与 Q6_K(17G) 头部 `general.architecture` 均为 `qwen_image`，tensor 结构（img_in.weight [64,3072]、proj_out.weight [3072,64]）是普通 Qwen-Image，缺 layered 的 RGBA 通道结构。实测 861s 出紫噪全损。要用 layered 只能走官方 safetensors（bf16 40.9G / fp8mixed 20.5G，后者 24G 卡吃紧）。当前生产路线是改图分层。ModelScope 取官方：`https://modelscope.cn/models/Comfy-Org/Qwen-Image-Layered_ComfyUI/resolve/master/split_files/diffusion_models/qwen_image_layered_fp8mixed.safetensors`。
 - 换装收益：动作绑在身体层上，换装只替换 robe 层贴图，动作零重做；这是 2D 骨骼相对视频生成管线的核心优势。
 
 - 服务器编码（PNG 帧序列 → mp4）：用 `/usr/bin/ffmpeg`（6.1.1，已实测含 libx264/libx264rgb/aac/libmp3lame，2026-12-10 核验，不要误判缺库）；参数顺序硬规则：全部 `-i` 输入写完之后再写 `-map/-c:v/-crf/-pix_fmt` 等输出选项——把 `-c:v libx264` 写到第二个 `-i lavfi` 之前会被当成输入解码器，误报 `Unknown decoder 'libx264'`（实测教训，非缺库）。标准命令：`ffmpeg -y -framerate 24 -i frame_%04d.png -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 -map 0:v -map 1:a -shortest -c:v libx264 -crf 14 -pix_fmt yuv420p out.mp4`（静音 AAC 防 VHS 抽音轨失败）。裁剪已有 mp4 同样遵守输入在前、输出选项在后，`-vf trim=end_frame=M,setpts=PTS-STARTPTS` 写在输出段，裁后 ffprobe 验帧数 == M 再上传。
