@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.33.1",
+  "version": "1.33.2",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -647,6 +647,16 @@
         "pose_offset": "A-pose arms ~40deg out; left -38, right +38 (Godot 2D clockwise positive)",
         "godot_fact": "AnimationPlayer value tracks CANNOT drive Bone2D.rotation in 4.8 (usage=6, no animate flag; transform track also inert; root_node .. invalid). Driver evaluates animations.json itself.",
         "known_defect": "triangular spikes on upper arm from bone-segment cut angles; leg crossings at large swing"
+      },
+      "shoulder_bones": "shoulder_l/shoulder_r horizontal bones fix the upper-arm spike (spine bone used to cut a triangle)",
+      "outfit": {
+        "script": "scripts/rig_outfit.py",
+        "requirement": "outfit layer must also be generated in A-pose",
+        "align": "scale by body height (measured 0.9707) then centre-shift",
+        "split_rule": "split by GARMENT structure (body/skirt/collar/sleeve), NEVER by body bone segments (tears skirt, detaches sleeves, body pokes through)",
+        "bind_rule": "bind the whole robe to ONE bone (spine); collar->neck + bodice->spine opens a horizontal gap at the neck",
+        "draw_order": "outfit sprite z_index = 10",
+        "verified": "17 body + 5 outfit parts, same rig, same idle/walk/run, zero animation rework"
       }
     },
     "fixes_1_32_8": [
@@ -660,6 +670,9 @@
     ],
     "fixes_1_33_1": [
       "rig_animate.py idle/walk/run templates verified in Godot 4.8; documented AnimationPlayer/Bone2D incompatibility and the self-evaluating driver workaround"
+    ],
+    "fixes_1_33_2": [
+      "shoulder bones remove upper-arm spike; rig_outfit.py garment-aware split + single-bone binding verified"
     ]
   }
 }

@@ -905,7 +905,9 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - **当前能力边界（实测，勿夸大）**：刚性 + 1.4% 关节重叠 + 混合 shader 可让躯干/大腿接缝平滑、肩部摆动自然（跨步帧与静止帧平均像素差 1.626）；但部件外缘在关节外侧仍有可见硬边与细缝，因为切分边界是矩形而非解剖曲线。要彻底消除需按解剖轮廓切分或引入三角网格权重，**尚未实现**。
 - **动画（`scripts/rig_animate.py`）**：idle 48f/2s、walk 24f/1s、run 18f/0.75s 模板，骨骼旋转关键帧 + root 起伏；输出 `animations.json`（引擎无关）与 Godot `AnimationLibrary`。循环接缝比实测 idle 1.0 / walk 1.25 / run 1.07（门禁 ≤3）。A-pose 手臂外展约 40°，需 `POSE_OFFSET` 左臂 -38°、右臂 +38° 才能垂下（Godot 2D 顺时针为正）。
 - **Godot 4.8 硬事实（踩坑，勿再试）**：`AnimationPlayer` 的 value 轨道**驱动不了 `Bone2D.rotation`**（`rotation` 的 usage=6 不含可动画标志，`transform` 轨道也无效）；`root_node` 设 `..` 或绝对路径都报 invalid。正确做法：**不用 AnimationPlayer**，由 `rig_driver.gd` 自读 `animations.json`、按 phase 采样关键帧、直接写 `bone.rotation` 后重投影部件——确定性且版本无关。
-- 已知缺陷（未解决）：骨骼段切分在手臂外缘切出斜角，动画时上臂外侧出现三角形尖刺；腿部大幅摆动有尖角穿插。
+- **肩部尖刺已修复**：`rig_apose.py` 增加 `shoulder_l/shoulder_r` 横骨，肩/斜方肌区域归横向肩骨而非竖直脊柱骨，否则脊柱骨会斜切出三角形尖刺（实测修复后平滑）。
+- **换装（`scripts/rig_outfit.py`，已验证）**：服装层也必须先改图为 A-pose；按身体高度缩放对齐（实测 scale 0.97）后按**服装结构**切分（body/skirt/collar/sleeve），**绝不能按身体骨骼段切**（会把裙摆撕开、袖子断在手肘、身体从缝里露出）；**整件袍子绑同一根骨骼**（collar 绑 neck + bodice 绑 spine 会在颈部拉开横向断层），全部绑 `spine` 可保持连续，代价是袖子随身体摆动（刚性布料首版取舍）；服装 sprite 设 `z_index=10` 盖住身体。实测同一 rig 同一动画换装零重做。
+- 已知缺陷（未解决）：腿部大幅摆动时部件有尖角穿插（左右腿切分线在大腿根交叉）。
 - 验收：静止帧 sha256 幂等 + 跨步帧像素差 >1 + 覆盖率 1.0~1.1 + Godot 加载零 ERROR + 循环接缝比 ≤3。
 - 验收：静止帧 sha256 幂等 + 跨步帧变化 + 覆盖率≈1.0~1.1 + Godot 加载零 ERROR。
 
