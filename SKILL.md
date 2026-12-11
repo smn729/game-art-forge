@@ -891,6 +891,15 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
 - 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
 - 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
+### 9.8 2D 骨骼身体/服装分层（2026-12-11 定案）
+- 原则：2D 骨骼要「身体层可绑骨 + 服装层可换装」，两层必须**分别生成**。原立绘里被服装遮挡的身体像素并不存在，任何分割（BodySegment/ClothesSegment/SAM2）都只能抠出服装轮廓，袍下身体是洞，一驱动骨骼就穿帮。禁止用分割当分层。
+- 路线：`comfy-image-edit`（H3-Image 图生图，Q6_K + 4B 编码器，6 步）从定妆图改出两层——
+  身体层 prompt 要点：Remove the long outer robe and wide sleeves entirely / Keep only the same woman's body underneath / fitted dark underlayer bodysuit covering torso and legs / same face and same standing pose / full body head to toe visible；
+  服装层 prompt 要点：Show only the outer garment as a separate object / empty hollow garment shell with no body inside / front view, flat lay, centered。
+- 生成后各自 BiRefNet-HR 语义抠图（§6.4 只出 alpha、原分辨率不缩放），入档 `07_rig_layers/`（body_layer_raw/rgba、robe_layer_raw/rgba、对照图）。
+- 反例留档：Qwen-Image-Layered 需要官方 `qwen_image_layered_bf16.safetensors`(40.9G) 或 `fp8mixed`(20.5G)；非官方 GGUF 量化实测 861s 出紫噪全损，不可用。ModelScope 取官方：`https://modelscope.cn/models/Comfy-Org/Qwen-Image-Layered_ComfyUI/resolve/master/split_files/diffusion_models/qwen_image_layered_fp8mixed.safetensors`。
+- 换装收益：动作绑在身体层上，换装只替换 robe 层贴图，动作零重做；这是 2D 骨骼相对视频生成管线的核心优势。
+
 - 服务器编码（PNG 帧序列 → mp4）：用 `/usr/bin/ffmpeg`（6.1.1，已实测含 libx264/libx264rgb/aac/libmp3lame，2026-12-10 核验，不要误判缺库）；参数顺序硬规则：全部 `-i` 输入写完之后再写 `-map/-c:v/-crf/-pix_fmt` 等输出选项——把 `-c:v libx264` 写到第二个 `-i lavfi` 之前会被当成输入解码器，误报 `Unknown decoder 'libx264'`（实测教训，非缺库）。标准命令：`ffmpeg -y -framerate 24 -i frame_%04d.png -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 -map 0:v -map 1:a -shortest -c:v libx264 -crf 14 -pix_fmt yuv420p out.mp4`（静音 AAC 防 VHS 抽音轨失败）。裁剪已有 mp4 同样遵守输入在前、输出选项在后，`-vf trim=end_frame=M,setpts=PTS-STARTPTS` 写在输出段，裁后 ffprobe 验帧数 == M 再上传。
 
 ### 9.4 SCAIL 替换生成

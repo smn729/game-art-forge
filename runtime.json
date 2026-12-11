@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.32.6",
+  "version": "1.32.7",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -587,6 +587,21 @@
     ],
     "fixes_1_32_6": [
       "video resolution default fixed to custom 384x512 in SKILL.md 6.1/9.4 + runtime guide_fit (Owner 2026-12-10); reference-image normalize unchanged (short side 512)"
+    ],
+    "rig_layers": {
+      "principle": "body layer and garment layer MUST be generated separately (image edit), never by segmentation: occluded body pixels do not exist in the original art",
+      "tool": "comfy-image-edit H3-Image i2i, 6 steps, Q6_K + 4B encoder",
+      "body_prompt_core": "remove outer robe and sleeves, keep fitted underlayer bodysuit, same face/pose, full body visible",
+      "robe_prompt_core": "outer garment only as hollow shell, no body inside, front view flat lay",
+      "matte": "BiRefNet-HR alpha only, original resolution",
+      "archive": "asset_archive/<slug>/07_rig_layers/",
+      "rejected": [
+        "Qwen-Image-Layered non-official GGUF quant (861s, corrupted output)",
+        "Body/ClothesSegment (silhouette only, no occlusion completion)"
+      ]
+    },
+    "fixes_1_32_7": [
+      "SKILL.md 9.8 rig layer route added (edit-based body/garment separation); runtime 1.32.6 -> 1.32.7"
     ]
   }
 }
