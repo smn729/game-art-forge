@@ -37,15 +37,16 @@ from rig_bone_split import segments_from_bones, assign_parts  # noqa: E402
 # skirt is one continuous piece and its sleeves are not cut at the elbow, so
 # cutting by nearest bone tears them apart (measured: skirt forked, sleeves
 # detached). Split by garment structure instead.
-# A robe must stay CONTINUOUS. Every piece binds to the SAME bone: if the
-# collar follows `neck` and the bodice follows `spine`, the two rotate
-# differently and a horizontal gap opens at the neck/waist (measured).
-# Binding the whole garment rigidly to the torso keeps the art intact; the
-# sleeves then swing with the body rather than the arms, which is the accepted
-# trade-off for a rigid-cloth first pass.
+# A robe must stay CONTINUOUS: collar/bodice/skirt may not follow bones that
+# rotate apart, or a horizontal gap opens at the neck/waist (measured).
+#
+# The skirt gets its own `hem` bone, which is a CHILD of `spine` and only adds a
+# small lagged swing on top of the torso motion. Because it is a child, the
+# skirt still inherits the torso transform (so no gap), and the extra rotation
+# gives the hem real secondary motion instead of a placeholder bone.
 GARMENT_BONE = {
     "robe_body": "spine",
-    "robe_skirt": "spine",
+    "robe_skirt": "hem",
     "robe_sleeve_l": "spine",
     "robe_sleeve_r": "spine",
     "robe_collar": "spine",

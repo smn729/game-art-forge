@@ -198,7 +198,10 @@ def build_rig(info):
         # inside the hair part (gate: nearest part pixel <= 12px)
         bone("hair", "head", int(info.get("hair_cx", cx)),
              int(info.get("hair_cy", ys - int(0.02 * info["height"])))),
-        bone("hem", "hip", cx, yh),
+        # hem hangs off the SPINE (not the hip): the skirt must inherit the
+        # torso transform so the robe stays continuous at the waist, while the
+        # hem bone adds its own lagged swing on top.
+        bone("hem", "spine", cx, yh),
         bone("arm_upper_l", "shoulder_l", info["sh_l"][0], info["sh_l"][1]),
         bone("arm_fore_l", "arm_upper_l", info["el_l"][0], info["el_l"][1]),
         bone("hand_l", "arm_fore_l", info["wr_l"][0], info["wr_l"][1]),

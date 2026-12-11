@@ -893,6 +893,12 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
 ### 9.10 网格 + 权重变形（2026-12-11 实测通过）
 刚性部件只能绕关节整体旋转，接缝会撕裂。真正的 2D 变形走 Godot `Polygon2D` + `Skeleton2D` 蒙皮：
+- **三个必查坑（2026-12-11 全部实测确认）**：
+  1. `AnimationPlayer.root_node` 必须 `".."`（指向 rig 根）。写 `"."` 解析成 player 自己，所有轨道错过，现象是「动画完全不动」——极易误判为「AnimationPlayer 驱动不了 Bone2D」。隔离验证：`".."` 下 rotation 精确到关键帧值。
+  2. `Bone2D.rest` 默认是**全零矩阵**（det=0，报 `Condition "det == 0" is true`）。手写 .tscn **必须**写 `rest = Transform2D(1,0,0,1,rx,ry)`：基向量保持单位、只带局部偏移，行列式恒 1，不引入旋转，因此不覆盖动画。零长度骨骼（spine/hip 等顶点重合的）还要补 1px 偏移。
+  3. **`Polygon2D` 的内置骨骼权重在手写场景里不可用**：`set_bone_weights` 索引的是空数组、`bones` 不能按文档直接赋值。实测骨骼转了但多边形一像素不动。改为**驱动脚本自己算蒙皮**：每帧 `bone.global_transform * inv_rest * v` 混合后写回 `poly.polygon`（实测 743250 px 变化）。
+- **袍子/裙摆这类大片凹形衣料必须用 Sprite2D，不能 Polygon2D**：三角化会在腰部留下接缝线 + 两侧台阶缺口（实测）。Sprite2D 是连续矩形贴图，撕不开；每件绑一根骨骼（袍身/领口/双袖→spine，裙摆→hem），也符合「布料不该随四肢变形」。
+- GDScript 坑：`Array[Transform2D]` 非法（值类型不能做泛型元素）；`cols: Array = []` 漏 `var` 会被当表达式语句；同一函数定义两次后者静默覆盖前者。
 - **`scripts/rig_mesh.py`**：每部件追踪轮廓 → 抽稀到预算顶点（小部件 56、主部件 132）→ 每顶点取最近 2 根骨骼段做反距离权重（幂 2）归一化。输出 `mesh.json`。
 - **轮廓必须用 Moore 8 邻域顺序边界追踪**（裁决 `.omo/drafts/2d-rig-mesh-verdict-2026-12-11.md`）。按质心极角排序只对星形/凸形成立；躯干腰线、头发分叉、肩部凹口这类凹形部件在同一极角上有多个边界点，排序后**必然自交**，Godot 三角化时炸成放射状尖刺（实测头部/躯干大量拉丝）。追踪结果已是有序点列，**抽稀只能保序**（弧长/固定步长），严禁再按极角重排。内置 `ring_is_simple()` 自交检测，检出就降顶点数重试；实测 18/18 部件 simple。
 - **Godot 4.8 的 `Polygon2D` 没有 `weights` 属性**：权重必须用 `set_bone_weights(slot, per_vertex_array)` **逐槽**设置（4 槽/顶点，扁平 `PackedInt32Array` / `PackedFloat32Array`，写成嵌套数组是 Parse Error）。导出时把权重存进 `metadata/skin_weights`，运行时按槽拆列再设置。

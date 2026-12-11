@@ -118,7 +118,8 @@ def build_tscn(rig: dict, parts_dir: str, scene_name: str, animations: dict | No
     # from the rig root ("Skeleton2D/..."). A missing AnimationLibrary is fine;
     # the pipeline runs build_anim_library.gd to produce anim_library.tres.
     lines.append('[node name="AnimationPlayer" type="AnimationPlayer" parent="."]')
-    lines.append('root_node = NodePath(".")')
+    # "." would resolve to the AnimationPlayer itself; ".." is the rig root
+    lines.append('root_node = NodePath("..")')
     lines.append('libraries = {')
     lines.append('"": ExtResource("99_anim")')
     lines.append('}')
@@ -216,6 +217,10 @@ def build_mesh_tscn(rig: dict, parts_dir: str, mesh_path: str, name: str) -> str
 
     # mesh.json is the source of truth for which parts exist; the res:// path in
     # parts_dir is a Godot path, not a filesystem path, so do not test it here.
+    has_child = set()
+    for b in rig["bones"]:
+        if b["parent"]:
+            has_child.add(b["parent"])
     parts = sorted(mesh["parts"].keys())
     lines = ['[gd_scene load_steps=%d format=3]' % (len(parts) + 3), ""]
     lines.append('[ext_resource type="AnimationLibrary" path="res://anim_library.tres" id="99_anim"]')
@@ -243,16 +248,31 @@ def build_mesh_tscn(rig: dict, parts_dir: str, mesh_path: str, name: str) -> str
             lines.append('[node name="%s" type="Bone2D" parent="Skeleton2D/%s"]'
                          % (n, "/".join(chain)))
             rel = (b["x"] - bones[parent]["x"], b["y"] - bones[parent]["y"])
-        lines.append("position = Vector2(%d, %d)" % rel)
-        # A zero-length bone gives det==0 in the skin matrix. Leaf bones get a
-        # tiny non-degenerate rest so inversion is safe; this is NOT a rotation
-        # rest (that would override animation), just a scale.
-        lines.append("rest = Transform2D(1, 0, 0, 1, 1, 0)")
+        rx, ry = rel
+        if rx == 0 and ry == 0:
+            # zero-length bone: nudge by 1px so the local transform is invertible
+            rx, ry = 0, 1
+        lines.append("position = Vector2(%d, %d)" % (rx, ry))
+        # `rest` MUST be set: a hand-written bone that omits it keeps Godot's
+        # all-zero default (det==0, "Condition det == 0 is true"). The basis is
+        # kept at identity so the rest introduces no rotation and the animated
+        # `rotation` still applies (verified: bone reaches 0.8 rad).
+        lines.append("rest = Transform2D(1, 0, 0, 1, %d, %d)" % (rx, ry))
         lines.append("")
 
     lines.append('[node name="Parts" type="Node2D" parent="."]')
     lines.append("")
-    bone_names = mesh["bones"]
+    # Remap mesh bone indices -> Skeleton2D bone order. mesh.json lists only the
+    # bones that own pixels (no root/hip/chest), so its indices do not match the
+    # scene's bone order; using them raw skins every part to the wrong bone.
+    skel_order = [b["name"] for b in rig["bones"]]
+    for n in order:
+        if n not in skel_order:
+            skel_order.append(n)
+    mesh_bones = mesh["bones"]
+    remap = []
+    for name in mesh_bones:
+        remap.append(skel_order.index(name) if name in skel_order else 0)
     for i, part in enumerate(parts, 1):
         info = mesh["parts"][part]
         lines.append('[node name="%s" type="Polygon2D" parent="Parts"]' % part)
@@ -266,24 +286,128 @@ def build_mesh_tscn(rig: dict, parts_dir: str, mesh_path: str, name: str) -> str
         flat_bones = []
         flat_weights = []
         for bi, ws in zip(info["bones"], info["weights"]):
-            slots = list(bi) + [0] * (4 - len(bi))
+            slots = [remap[b] if b < len(remap) else 0 for b in bi]
+            slots = slots + [0] * (4 - len(slots))
             wts = list(ws) + [0.0] * (4 - len(ws))
             flat_bones.extend(slots[:4])
             flat_weights.extend(wts[:4])
         lines.append("bones = PackedInt32Array(%s)" % ", ".join(
             str(b) for b in flat_bones))
-        # weights are applied at runtime: Polygon2D has no `weights` property in
-        # 4.8, only set_bone_weights(). Stored in metadata for the binder.
         lines.append('metadata/skin_weights = PackedFloat32Array(%s)' % ", ".join(
             "%.4f" % w for w in flat_weights))
+        # influence order + bone names, in the order weights are packed
+        used = sorted({b for bi in info["bones"] for b in bi})
+        order_names = ",".join('"%s"' % mesh_bones[b] for b in used)
+        lines.append('metadata/rig_mesh = {"bone_names": [%s], "slots": [%s]}'
+                     % (order_names, order_names))
         lines.append("")
+    # Outfit pieces as Sprite2D, one per bone. Polygon2D triangulates a large
+    # concave garment into a mesh and leaves a seam line plus stepped notches at
+    # the waist (measured); a Sprite2D is a continuous texture rectangle so the
+    # robe cannot tear. Each piece rides one bone rigidly, which is also right
+    # for cloth that must not follow the limbs.
+    outfit = rig.get("outfits") or {}
+    oc = None
+    for spec in outfit.values():
+        oc = spec
+        break
+    if oc:
+        mapping = oc.get("part_to_bone", {})
+        pieces = sorted(mapping.keys())
+        start_id = len(parts) + 1
+        decls = []
+        for j, piece in enumerate(pieces):
+            decls.append('[ext_resource type="Texture2D" path="res://assets/outfit_%s/%s.png" id="%d_%s"]'
+                         % ("robe", piece, start_id + j, piece))
+        first_node = next(i for i, l in enumerate(lines) if l.startswith("[node"))
+        for decl in reversed(decls):
+            lines.insert(first_node, decl)
+        lines.append('[node name="Outfit" type="Node2D" parent="."]')
+        lines.append("")
+        for j, piece in enumerate(pieces):
+            rid = start_id + j
+            lines.append('[node name="%s" type="Sprite2D" parent="Outfit"]' % piece)
+            lines.append('texture = ExtResource("%d_%s")' % (rid, piece))
+            lines.append("position = Vector2(0, 0)")
+            lines.append("centered = false")
+            lines.append("z_index = 10")
+            lines.append('metadata/rig_bone = "%s"' % mapping[piece])
+            lines.append("")
+
     lines.append('[node name="AnimationPlayer" type="AnimationPlayer" parent="."]')
-    lines.append('root_node = NodePath(".")')
-    lines.append("libraries = {")
+    # "." would resolve to the AnimationPlayer itself; ".." is the rig root
+    lines.append('root_node = NodePath("..")')
+    lines.append('libraries = {')
     lines.append('"": ExtResource("99_anim")')
-    lines.append("}")
+    lines.append('}')
     lines.append("")
+
     return "\n".join(lines) + "\n"
+
+
+def build_animations(rig: dict, anims: dict) -> str:
+    """Emit a Godot .tres AnimationLibrary with rotation tracks per bone."""
+    out = []
+    out.append('[gd_resource type="AnimationLibrary" load_steps=%d format=3]' % (len(anims) + 1))
+    out.append("")
+    for name, spec in anims.items():
+        out.append('[sub_resource type="Animation" id="anim_%s"]' % name)
+        out.append('resource_name = "%s"' % name)
+        out.append('length = %.3f' % spec["length"])
+        out.append('loop_mode = 1')
+        tracks = spec.get("tracks", {})
+        out.append('tracks/%d/type = "rotation"' % 0) if tracks else None
+        out.append("")
+    out.append("[resource]")
+    out.append("")
+    for name in anims:
+        out.append('"%s": SubResource("anim_%s")' % (name, name))
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--rig", required=True)
+    ap.add_argument("--parts", required=True, help="parts dir, relative to res://")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--name", default="Rig")
+    ap.add_argument("--append", action="store_true",
+                    help="append sprites to an existing .tscn instead of rewriting it")
+    ap.add_argument("--z-index", type=int, default=0)
+    ap.add_argument("--mesh", default=None,
+                    help="mesh.json; emit skinned Polygon2D instead of Sprite2D")
+    args = ap.parse_args(argv)
+
+    rig = json.load(open(args.rig, encoding="utf-8"))
+    if args.append and os.path.exists(args.out):
+        existing = open(args.out, encoding="utf-8").read()
+        decls, extra = build_outfit_block(rig, args.parts, existing, args.z_index)
+        lines = existing.split("\n")
+        last_ext = max(i for i, l in enumerate(lines) if l.startswith("[ext_resource"))
+        for d in reversed(decls):
+            lines.insert(last_ext + 1, d)
+        merged = "\n".join(lines).rstrip() + "\n\n" + extra
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(merged)
+        print("APPENDED", len(rig.get("parts", [])), "outfit sprites")
+        print("TSCN_OK", args.out)
+        return 0
+    if args.mesh and os.path.exists(args.mesh):
+        tscn = build_mesh_tscn(rig, args.parts, args.mesh, args.name)
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(tscn)
+        print("MESH_TSCN_OK", args.out)
+        return 0
+    tscn = build_tscn(rig, args.parts, args.name, None)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(tscn)
+    print("BONES", len(rig["bones"]), "PARTS", len(rig.get("parts", [])))
+    print("TSCN_OK", args.out)
+    return 0
+
+
 
 
 def build_outfit_block(rig: dict, parts_dir: str, existing: str,

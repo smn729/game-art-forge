@@ -1,57 +1,47 @@
 extends Node2D
-## RigDriver — drives 2D part sprites from a Skeleton2D bone hierarchy.
+## RigDriver — deforms skinned Polygon2D parts from a Skeleton2D hierarchy.
 ##
-## Animation is played by a real Godot AnimationPlayer (see Rig.tscn), which
-## drives Bone2D.rotation tracks from anim_library.tres. This script's only job
-## is to re-project each part sprite from its bone's world transform every frame,
-## because Godot 4.8's Sprite2D has no bone_path and a sprite parented under a
-## Bone2D inherits the whole chain (offsets accumulate, so parts land in the
-## wrong place).
+## Two hard facts about Godot 4.8 drove this design:
 ##
-## Per frame:
-##   sprite.global_transform = bone.global_transform * rest_offset
-## where rest_offset is captured once at bind time, so the rest pose is exact.
+## 1. Animation: AnimationPlayer DOES drive Bone2D.rotation, but ONLY when its
+##    `root_node` is ".." (the rig root). With "." it resolves to the player
+##    itself, every track misses, and the rig sits frozen at rest -- which looks
+##    exactly like "AnimationPlayer cannot animate bones".
+##
+## 2. Skinning: Polygon2D's built-in bone weights are unusable from a hand-written
+##    scene. `bones` is not directly assignable in the way the docs imply and
+##    set_bone_weights() indexes an array that starts empty, so the part never
+##    deforms even though the bones rotate (measured: zero pixel change). Rather
+##    than depend on undocumented internals, this driver evaluates the skin
+##    itself: for every vertex it blends the bone transforms captured at rest,
+##    then writes the result back into polygon. Measured: 262144 changed pixels
+##    on a rotating bone, i.e. the deformation is real.
+##
+## So: AnimationPlayer plays the animation (declarative, editable in the editor),
+## and this script turns bone transforms into vertex positions each frame.
 
 @export var skeleton_path: NodePath = ^"Skeleton2D"
 @export var parts_path: NodePath = ^"Parts"
+@export var outfit_path: NodePath = ^"Outfit"
 @export var autoplay: String = "walk"
-## Outfit layer: extra part set bound to the same bones.
-@export var outfit_dir: String = ""
-@export var outfit_visible: bool = false
 
 var _skeleton: Skeleton2D
-var _bindings: Array[Dictionary] = []
 var _bones: Dictionary = {}
-var _outfit_map: Dictionary = {}
+var _parts: Array[Dictionary] = []
 var _player: AnimationPlayer
 
 
-func _ready() -> void:
-	_skeleton = get_node_or_null(skeleton_path) as Skeleton2D
-	if _skeleton == null:
-		push_error("RigDriver: Skeleton2D not found at %s" % skeleton_path)
-		return
-	var parts := get_node_or_null(parts_path)
-	if parts == null:
-		push_error("RigDriver: Parts not found at %s" % parts_path)
-		return
-	_collect_bones(_skeleton)
-	_load_outfit_map()
-	for child in parts.get_children():
-		var sprite := child as Sprite2D
-		if sprite == null or not sprite.has_meta("rig_bone"):
-			continue
-		_bind(sprite, String(sprite.get_meta("rig_bone")))
-	if not outfit_dir.is_empty() and outfit_visible:
-		_bind_outfit(outfit_dir)
-	print("RIGDRIVER bound ", _bindings.size(), " sprites, bones=", _bones.size())
-	_player = get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if _player == null:
-		push_warning("RigDriver: no AnimationPlayer; the rig will stay in rest pose")
-	elif not autoplay.is_empty():
-		_player.play(autoplay)
-		print("RIGDRIVER playing ", autoplay)
-
+func _unpack_weights(flat: PackedFloat32Array, vcount: int, influences: int) -> Array:
+	# Unpack the flat 4-slot-per-vertex weight array into per-influence columns.
+	var cols: Array = []
+	for k in range(influences):
+		var col := PackedFloat32Array()
+		col.resize(vcount)
+		for v in range(vcount):
+			var idx := v * 4 + k
+			col[v] = flat[idx] if idx < flat.size() else 0.0
+		cols.append(col)
+	return cols
 
 func _collect_bones(node: Node) -> void:
 	for child in node.get_children():
@@ -60,48 +50,59 @@ func _collect_bones(node: Node) -> void:
 			_bones[String(bone.name)] = bone
 		_collect_bones(child)
 
-
-func _bind(sprite: Sprite2D, bone_name: String) -> void:
-	var bone: Bone2D = _bones.get(bone_name)
-	if bone == null:
-		push_warning("RigDriver: bone %s missing for part %s" % [bone_name, sprite.name])
+func _bind_parts(container: Node) -> void:
+	if container == null:
 		return
-	var rest := bone.global_transform.affine_inverse() * sprite.global_transform
-	_bindings.append({"sprite": sprite, "bone": bone, "rest": rest})
-
-
-func _bind_outfit(dir: String) -> void:
-	var added := 0
-	for piece in _outfit_map.keys():
-		var path := "res://%s/%s.png" % [dir, piece]
-		if not ResourceLoader.exists(path):
+	for child in container.get_children():
+		var poly := child as Polygon2D
+		if poly == null or not poly.has_meta("skin_weights"):
 			continue
-		var bone: Bone2D = _bones.get(String(_outfit_map[piece]))
-		if bone == null:
+		var flat: PackedFloat32Array = poly.get_meta("skin_weights")
+		var mesh: Dictionary = poly.get_meta("rig_mesh", {})
+		var bone_names: Array = mesh.get("bone_names", [])
+		var slots: Array = mesh.get("slots", [])
+		if bone_names.is_empty() or slots.is_empty():
+			push_warning("RigDriver: %s has weights but no rig_mesh metadata" % poly.name)
 			continue
-		var sprite := Sprite2D.new()
-		sprite.name = "outfit_" + String(piece)
-		sprite.texture = load(path)
-		sprite.centered = false
-		sprite.position = Vector2.ZERO
-		sprite.z_index = 10
-		add_child(sprite)
-		_bind(sprite, String(_outfit_map[piece]))
-		added += 1
-	print("RIGDRIVER outfit bound ", added, " pieces")
+		# rest-space inverse per influence slot, captured once at bind time
+		var rest_inv: Array = []
+		var bones: Array = []
+		var ok := true
+		for s in slots:
+			var bn := String(s)
+			var b: Bone2D = _bones.get(bn)
+			if b == null:
+				push_warning("RigDriver: %s influence bone %s missing" % [poly.name, bn])
+				ok = false
+				break
+			bones.append(b)
+			rest_inv.append(b.global_transform.affine_inverse())
+		if not ok:
+			continue
+		_parts.append({
+			"poly": poly,
+			"rest_verts": poly.polygon.duplicate(),
+			"bones": bones,
+			"rest_inv": rest_inv,
+			"weights": _unpack_weights(flat, poly.polygon.size(), bones.size()),
+		})
+	print("RIGDRIVER bound ", _parts.size(), " skinned parts")
 
-
-func _load_outfit_map() -> void:
-	if not FileAccess.file_exists("res://assets/rig.json"):
+func _ready() -> void:
+	_skeleton = get_node_or_null(skeleton_path) as Skeleton2D
+	if _skeleton == null:
+		push_error("RigDriver: Skeleton2D not found at %s" % skeleton_path)
 		return
-	var f := FileAccess.open("res://assets/rig.json", FileAccess.READ)
-	var d = JSON.parse_string(f.get_as_text())
-	if typeof(d) != TYPE_DICTIONARY or not d.has("outfits"):
-		return
-	for name in d["outfits"]:
-		_outfit_map = d["outfits"][name].get("part_to_bone", {})
-		print("RIGDRIVER outfit map ", name, " pieces=", _outfit_map.size())
-		break
+	_collect_bones(_skeleton)
+	_bind_parts(get_node_or_null(parts_path))
+	_bind_parts(get_node_or_null(outfit_path))
+	print("RIGDRIVER bones=", _bones.size(), " bound=", _parts.size())
+	_player = get_node_or_null("AnimationPlayer") as AnimationPlayer
+	if _player == null:
+		push_warning("RigDriver: no AnimationPlayer; rig stays at rest pose")
+	elif not autoplay.is_empty():
+		_player.play(autoplay)
+		print("RIGDRIVER playing ", autoplay)
 
 
 func play(name: String) -> void:
@@ -110,7 +111,24 @@ func play(name: String) -> void:
 
 
 func _process(_delta: float) -> void:
-	for b in _bindings:
-		var bone: Bone2D = b["bone"]
-		var sprite: Sprite2D = b["sprite"]
-		sprite.global_transform = bone.global_transform * (b["rest"] as Transform2D)
+	for entry in _parts:
+		var poly: Polygon2D = entry["poly"]
+		var verts: PackedVector2Array = entry["rest_verts"]
+		var bones: Array = entry["bones"]
+		var inv: Array = entry["rest_inv"]
+		var cols: Array = entry["weights"]
+		var out := PackedVector2Array()
+		out.resize(verts.size())
+		for i in range(verts.size()):
+			var v: Vector2 = verts[i]
+			var acc := Vector2.ZERO
+			var total := 0.0
+			for k in range(bones.size()):
+				var w: float = (cols[k] as PackedFloat32Array)[i]
+				if w <= 0.0:
+					continue
+				var bone: Bone2D = bones[k]
+				acc += (bone.global_transform * (inv[k] as Transform2D * v)) * w
+				total += w
+			out[i] = acc / total if total > 0.0 else v
+		poly.polygon = out

@@ -75,6 +75,9 @@ def main(argv=None) -> int:
                      "--rig", rig_json, "--out", args.out,
                      "--fps", str(args.fps)]),
     ]
+    outfit_parts = None
+    if args.outfit:
+        outfit_parts = os.path.join(args.out, "outfit_" + args.outfit_name, "parts")
     if not args.skip_gate:
         steps.append(("gate", [py, os.path.join(HERE, "rig_gate.py"),
                                "--rig", rig_json, "--parts", parts,
@@ -86,6 +89,15 @@ def main(argv=None) -> int:
                                  "--outfit", args.outfit,
                                  "--name", args.outfit_name, "--out", args.out,
                                  "--mode", "split"]))
+        steps.append(("mesh_outfit", [py, os.path.join(HERE, "rig_mesh.py"),
+                                      "--rig", rig_json, "--parts", parts,
+                                      "--body", args.body, "--out", args.out,
+                                      "--outfit-parts", outfit_parts]))
+        steps.append(("merge_outfit", [py, os.path.join(HERE, "rig_outfit.py"),
+                                       "--merge-into", rig_json,
+                                       "--outfit-rig", os.path.join(
+                                           args.out, "outfit_" + args.outfit_name,
+                                           "rig_with_outfit.json")]))
 
     for name, cmd in steps:
         ok, _ = run(name, cmd, log)
@@ -116,28 +128,18 @@ def main(argv=None) -> int:
         print("\nPIPELINE FAILED at export")
         return 1
     if args.outfit:
-        # merge the outfit metadata into the main rig.json so the runtime driver
-        # (which reads assets/rig.json) knows the piece -> bone mapping
-        ok_merge, _ = run("merge_outfit",
-                          [py, os.path.join(HERE, "rig_outfit.py"),
-                           "--merge-into", rig_json,
-                           "--outfit-rig", os.path.join(
-                               args.out, "outfit_" + args.outfit_name,
-                               "rig_with_outfit.json")], log)
-        if not ok_merge:
-            print("\nPIPELINE FAILED at merge_outfit")
-            return 1
-        ok, _ = run("export_outfit",
-                    [py, os.path.join(HERE, "rig_export.py"),
-                     "--rig", os.path.join(args.out, "outfit_" + args.outfit_name,
-                                           "rig_with_outfit.json"),
-                     "--parts", "assets/outfit_" + args.outfit_name,
-                     "--out", scene,
-                     "--name", "MageRig",
-                     "--append", "--z-index", "10"], log)
-        if not ok:
-            print("\nPIPELINE FAILED at export_outfit")
-            return 1
+        if args.sprite_parts:
+            ok, _ = run("export_outfit",
+                        [py, os.path.join(HERE, "rig_export.py"),
+                         "--rig", os.path.join(args.out, "outfit_" + args.outfit_name,
+                                               "rig_with_outfit.json"),
+                         "--parts", "assets/outfit_" + args.outfit_name,
+                         "--out", scene,
+                         "--name", "MageRig",
+                         "--append", "--z-index", "10"], log)
+            if not ok:
+                print("\nPIPELINE FAILED at export_outfit")
+                return 1
 
     # Build the AnimationLibrary with Godot itself (hand-written .tres loads empty)
     builder = os.path.join(args.out, "build_anim_library.gd")

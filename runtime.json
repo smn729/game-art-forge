@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.35.0",
+  "version": "1.36.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -752,7 +752,7 @@
           "export_outfit",
           "anim_library"
         ],
-        "measured_seconds": 18.7,
+        "measured_seconds": 30,
         "fail_fast": true,
         "summary_file": "pipeline.json"
       },
@@ -783,7 +783,20 @@
         "weights": "2 nearest bone segments, inverse distance^2, normalized",
         "godot_api": "Polygon2D has NO weights property; use set_bone_weights(slot, per_vertex) 4 slots flat",
         "skin_matrix": "zero-length bones give det==0; add rest=Transform2D(1,0,0,1,1,0) scale-only"
-      }
+      },
+      "godot_facts_hard": {
+        "animationplayer_root_node": "must be '..' (rig root); '.' resolves to the player itself and every track silently misses",
+        "bone2d_rest": "defaults to the ALL-ZERO matrix (det==0); hand-written .tscn must emit rest=Transform2D(1,0,0,1,rx,ry)",
+        "zero_length_bones": "bones sharing a point with their parent need a 1px local offset or the transform is degenerate",
+        "polygon2d_weights_unusable": "set_bone_weights indexes an empty array in a hand-written scene; skin in the driver script instead",
+        "cloth_must_be_sprite2d": "Polygon2D triangulation leaves a seam line and stepped notches on large concave garments",
+        "gdscript_gotchas": [
+          "Array[Transform2D] is illegal (value types cannot be typed-array elements)",
+          "a missing 'var' turns 'x: T = v' into an expression statement",
+          "duplicate function definitions silently override"
+        ]
+      },
+      "skinning": "driver-side: bone.global_transform * inv_rest * v, written back to polygon each frame"
     },
     "fixes_1_32_8": [
       "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
@@ -814,6 +827,9 @@
     ],
     "fixes_1_35_0": [
       "mesh+weights deformation implemented (Polygon2D skinning); Moore boundary tracing replaces polar sort; verified 18/18 simple rings, zero radial tearing"
+    ],
+    "fixes_1_36_0": [
+      "root_node '..' + invertible rest + 1px offset for zero-length bones; driver-side skinning (Polygon2D weights unusable); outfit back to Sprite2D (Polygon2D tore the robe)"
     ]
   }
 }

@@ -60,18 +60,52 @@ def boundary_pixels(mask: np.ndarray) -> np.ndarray:
     return edge
 
 
+def largest_component(mask: np.ndarray) -> np.ndarray:
+    """Keep only the biggest 4-connected blob.
+
+    A part mask may contain several disconnected pieces (sleeve slivers left in
+    the skirt mask, stray hair pixels, ...). Tracing starts from one boundary
+    pixel, so it must be a pixel of the part's main body, not of a fragment.
+    """
+    h, w = mask.shape
+    lab = np.zeros((h, w), dtype=np.int32)
+    from collections import deque
+    cur = 0
+    best, best_n = 0, 0
+    ys, xs = np.where(mask)
+    for y0, x0 in zip(ys, xs):
+        if lab[y0, x0]:
+            continue
+        cur += 1
+        q = deque([(y0, x0)])
+        lab[y0, x0] = cur
+        n = 0
+        while q:
+            y, x = q.popleft()
+            n += 1
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                ny, nx = y + dy, x + dx
+                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not lab[ny, nx]:
+                    lab[ny, nx] = cur
+                    q.append((ny, nx))
+        if n > best_n:
+            best, best_n = cur, n
+    return (lab == best) if best else mask
+
+
 def moore_trace(mask: np.ndarray) -> np.ndarray:
     """Trace the outer boundary in walking order (Moore neighbour following).
 
     Returns an ordered ring of (x, y) points with no polar re-sorting, which is
     what keeps concave parts from self-intersecting.
     """
+    mask = largest_component(mask)
     edge = boundary_pixels(mask)
     ey, ex = np.where(edge)
     if not len(ey):
         return np.zeros((0, 2), dtype=np.int32)
 
-    # start at the topmost-then-leftmost boundary pixel
+    # start at the topmost-then-leftmost boundary pixel of the MAIN blob
     start_i = int(np.lexsort((ex, ey))[0])
     start = (int(ey[start_i]), int(ex[start_i]))
     h, w = mask.shape
@@ -161,6 +195,28 @@ def vertex_weights(pts: np.ndarray, segments: dict, bone_names: list) -> tuple:
     return bones_out, weights_out
 
 
+def cloth_weights(pts: np.ndarray, parent_idx: int, cloth_idx: int,
+                  y_top: float, y_bottom: float) -> tuple:
+    """Vertex-graded cloth weights: waist follows the torso, hem follows `hem`.
+
+    A skirt must not move rigidly: the waistband is pinned to the body and the
+    hem swings. Blending by vertical position produces that gradient, which is
+    what makes the secondary motion visible at small angles (a single-bone
+    rotation measured 0.0 px of change at 1-3 degrees).
+    """
+    bones_out = []
+    weights_out = []
+    span = max(1.0, y_bottom - y_top)
+    for x, y in pts:
+        t = (float(y) - y_top) / span
+        t = min(max(t, 0.0), 1.0)
+        # ease so the top stays pinned a bit longer than a linear ramp
+        cloth = t * t * (3.0 - 2.0 * t)
+        bones_out.append([parent_idx, cloth_idx])
+        weights_out.append([round(1.0 - cloth, 4), round(cloth, 4)])
+    return bones_out, weights_out
+
+
 def ring_is_simple(pts: np.ndarray) -> bool:
     """Reject self-intersecting rings before they reach Godot."""
     n = len(pts)
@@ -197,6 +253,8 @@ def main(argv=None) -> int:
     ap.add_argument("--parts", required=True)
     ap.add_argument("--body", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--outfit-parts", default=None,
+                    help="outfit parts dir; skirt gets vertex-graded cloth weights")
     args = ap.parse_args(argv)
 
     rig = json.load(open(args.rig, encoding="utf-8"))
@@ -242,6 +300,44 @@ def main(argv=None) -> int:
             "simple": simple,
         }
         print(f"MESH {part:14s} verts={len(pts):4d} simple={simple}")
+
+    # Outfit pieces: skirt uses a vertical weight gradient (waist pinned to the
+    # torso, hem swinging on the hem bone) so the cloth actually moves.
+    if args.outfit_parts and os.path.isdir(args.outfit_parts):
+        hem_idx = bone_names.index("hem") if "hem" in bone_names else -1
+        spine_idx = bone_names.index("spine") if "spine" in bone_names else -1
+        outfit = {}
+        for f in sorted(os.listdir(args.outfit_parts)):
+            if not f.endswith(".png"):
+                continue
+            part = f[:-4]
+            mask = np.array(Image.open(os.path.join(args.outfit_parts, f)).convert("RGBA"))[:, :, 3] > 32
+            if not mask.any():
+                continue
+            ring = moore_trace(mask)
+            if len(ring) < 3:
+                continue
+            pts = subsample_ordered(ring, MAIN_BUDGET)
+            if part == "robe_skirt" and hem_idx >= 0 and spine_idx >= 0:
+                ys, _ = np.where(mask)
+                bi, wt = cloth_weights(pts, spine_idx, hem_idx,
+                                       float(ys.min()), float(ys.max()))
+            else:
+                # uniform weight on the torso bone: keeps the robe one continuous
+                # piece (nearest-bone weighting tore it apart)
+                torso = spine_idx if spine_idx >= 0 else 0
+                bi = [[torso, torso] for _ in range(len(pts))]
+                wt = [[1.0, 0.0] for _ in range(len(pts))]
+            outfit[part] = {
+                "polygon": [[int(x), int(y)] for x, y in pts],
+                "uv": [[int(x), int(y)] for x, y in pts],
+                "bones": bi, "weights": wt,
+                "vertex_count": len(pts),
+                "simple": ring_is_simple(pts),
+            }
+            print(f"OUTFIT_MESH {part:14s} verts={len(pts):4d} "
+                  f"cloth={'yes' if part == 'robe_skirt' else 'no'}")
+        out["outfit"] = outfit
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "mesh.json"), "w", encoding="utf-8") as fh:
