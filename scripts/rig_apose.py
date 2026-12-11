@@ -90,7 +90,27 @@ def detect(alpha):
 
     sh_x_l, sh_x_r = x_at(fl, y_shoulder), x_at(fr, y_shoulder)
     el_x_l, el_x_r = x_at(fl, y_elbow), x_at(fr, y_elbow)
-    wr_x_l, wr_x_r = x_at(fl, y_wrist), x_at(fr, y_wrist)
+    # wrist x: the hand's own centroid at that height (the fitted line
+    # extrapolates past the palm and lands outside the limb)
+    def hand_x(side: str, yc):
+        """Centroid of the OUTERMOST connected run (the hand), not the whole row."""
+        vals = []
+        for yy in range(max(0, yc - 25), min(alpha.shape[0], yc + 25)):
+            rs = runs_of(alpha[yy] > 32)
+            if not rs:
+                continue
+            run = rs[0] if side == "l" else rs[-1]
+            # the hand run must be clearly outboard of the torso
+            if side == "l" and run[1] < cx - 20:
+                vals.append((run[0] + run[1]) / 2)
+            elif side == "r" and run[0] > cx + 20:
+                vals.append((run[0] + run[1]) / 2)
+        return int(round(float(np.mean(vals)))) if vals else None
+
+    wr_l = hand_x("l", y_wrist)
+    wr_r = hand_x("r", y_wrist)
+    wr_x_l = wr_l if wr_l is not None else x_at(fl, y_wrist)
+    wr_x_r = wr_r if wr_r is not None else x_at(fr, y_wrist)
 
     widths = []
     for y in range(y0, y1 + 1):
@@ -155,8 +175,8 @@ def build_rig(info):
         bone("hip", "root", cx, yh),
         bone("spine", "hip", cx, yh),
         bone("chest", "spine", cx, ys),
-        bone("shoulder_l", "chest", cx, ys),
-        bone("shoulder_r", "chest", cx, ys),
+        bone("shoulder_l", "chest", info["sh_l"][0], info["sh_l"][1]),
+        bone("shoulder_r", "chest", info["sh_r"][0], info["sh_r"][1]),
         bone("neck", "chest", cx, ys),
         bone("head", "neck", cx, ys - int(0.02 * info["height"])),
         bone("arm_upper_l", "shoulder_l", info["sh_l"][0], info["sh_l"][1]),

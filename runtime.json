@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.33.2",
+  "version": "1.33.3",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -657,6 +657,40 @@
         "bind_rule": "bind the whole robe to ONE bone (spine); collar->neck + bodice->spine opens a horizontal gap at the neck",
         "draw_order": "outfit sprite z_index = 10",
         "verified": "17 body + 5 outfit parts, same rig, same idle/walk/run, zero animation rework"
+      },
+      "gate": {
+        "script": "scripts/rig_gate.py",
+        "exit": "0 pass / 1 fail",
+        "joints": {
+          "metric": "nearest part pixel + lateral offset",
+          "threshold_px": 12,
+          "shoulder_px": 30,
+          "measured": "14/14 PASS"
+        },
+        "seams": {
+          "metric": "overlap/smaller part",
+          "threshold": 0.25,
+          "measured": "27 pairs PASS"
+        },
+        "holes": {
+          "metric": "unowned px inside silhouette / coverage",
+          "threshold_frac": 0.002,
+          "coverage_range": [
+            0.999,
+            1.35
+          ],
+          "measured": "0px, 1.0 PASS"
+        },
+        "loops": {
+          "metric": "wrap step / median step",
+          "threshold": 3.0,
+          "measured": 1.25
+        },
+        "pitfalls": [
+          "joints sit on part boundaries by construction -> use proximity not containment",
+          "clavicle spans trapezius so its centroid is inboard -> separate lateral tolerance",
+          "wrist must come from the outermost hand run, not the arm fit extrapolation"
+        ]
       }
     },
     "fixes_1_32_8": [
@@ -673,6 +707,9 @@
     ],
     "fixes_1_33_2": [
       "shoulder bones remove upper-arm spike; rig_outfit.py garment-aware split + single-bone binding verified"
+    ],
+    "fixes_1_33_3": [
+      "rig_gate.py four hard gates all PASS on mage; documented the three gate-design pitfalls"
     ]
   }
 }
