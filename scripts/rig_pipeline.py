@@ -50,6 +50,8 @@ def main(argv=None) -> int:
     ap.add_argument("--outfit", default=None, help="optional A-pose outfit RGBA")
     ap.add_argument("--outfit-name", default="robe")
     ap.add_argument("--skip-gate", action="store_true")
+    ap.add_argument("--sprite-parts", action="store_true",
+                    help="export rigid Sprite2D parts instead of skinned Polygon2D")
     ap.add_argument("--fps", type=int, default=24)
     args = ap.parse_args(argv)
 
@@ -66,6 +68,9 @@ def main(argv=None) -> int:
         ("split", [py, os.path.join(HERE, "rig_bone_split.py"),
                    "--body", args.body, "--out", args.out,
                    "--rig", rig_json, "--arm-grow", "0"]),
+        ("mesh", [py, os.path.join(HERE, "rig_mesh.py"),
+                  "--rig", rig_json, "--parts", parts,
+                  "--body", args.body, "--out", args.out]),
         ("animate", [py, os.path.join(HERE, "rig_animate.py"),
                      "--rig", rig_json, "--out", args.out,
                      "--fps", str(args.fps)]),
@@ -98,11 +103,15 @@ def main(argv=None) -> int:
     # sprites to the SAME .tscn so one scene contains both layers.
     rig_for_export = rig_json
     scene = os.path.join(args.out, "Rig.tscn")
-    ok, _ = run("export", [py, os.path.join(HERE, "rig_export.py"),
-                           "--rig", rig_for_export,
-                           "--parts", "assets/parts",
-                           "--out", scene,
-                           "--name", "MageRig"], log)
+    mesh_json = os.path.join(args.out, "mesh.json")
+    export_cmd = [py, os.path.join(HERE, "rig_export.py"),
+                  "--rig", rig_for_export,
+                  "--parts", "assets/parts",
+                  "--out", scene,
+                  "--name", "MageRig"]
+    if os.path.exists(mesh_json) and not args.sprite_parts:
+        export_cmd += ["--mesh", mesh_json]
+    ok, _ = run("export", export_cmd, log)
     if not ok:
         print("\nPIPELINE FAILED at export")
         return 1

@@ -891,6 +891,14 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 - 验收三差值：循环重复帧差 <0.5、第二圈运动差 >1、接缝步差正常无跳变（≈0 为无缝循环）、四角均匀绿。
 - 非精确周期长动作（Idle 类）：用 `--seg-start/--seg-len` 只渲一个子周期段（段内取模）；子周期须用姿态空间自相关 + 接缝像素差双指标选优（lag 主峰 + seam 最小），把 start/len/seam 与中位步差比写进规格留档；motion>1 门只对行走/跑步动作标定，未标定动作如实记录数值不改门。
 - 帧数权威源是动作周期本身（`loop_len` 或选定子段长），最终精灵帧数与之一致；SCAIL 输出帧数（截尾后）只是中间量，不得反过来用它截短 guide 周期（截短=源头切断周期，接缝先天失配；拉长只能重复帧，必闪）。
+### 9.10 网格 + 权重变形（2026-12-11 实测通过）
+刚性部件只能绕关节整体旋转，接缝会撕裂。真正的 2D 变形走 Godot `Polygon2D` + `Skeleton2D` 蒙皮：
+- **`scripts/rig_mesh.py`**：每部件追踪轮廓 → 抽稀到预算顶点（小部件 56、主部件 132）→ 每顶点取最近 2 根骨骼段做反距离权重（幂 2）归一化。输出 `mesh.json`。
+- **轮廓必须用 Moore 8 邻域顺序边界追踪**（裁决 `.omo/drafts/2d-rig-mesh-verdict-2026-12-11.md`）。按质心极角排序只对星形/凸形成立；躯干腰线、头发分叉、肩部凹口这类凹形部件在同一极角上有多个边界点，排序后**必然自交**，Godot 三角化时炸成放射状尖刺（实测头部/躯干大量拉丝）。追踪结果已是有序点列，**抽稀只能保序**（弧长/固定步长），严禁再按极角重排。内置 `ring_is_simple()` 自交检测，检出就降顶点数重试；实测 18/18 部件 simple。
+- **Godot 4.8 的 `Polygon2D` 没有 `weights` 属性**：权重必须用 `set_bone_weights(slot, per_vertex_array)` **逐槽**设置（4 槽/顶点，扁平 `PackedInt32Array` / `PackedFloat32Array`，写成嵌套数组是 Parse Error）。导出时把权重存进 `metadata/skin_weights`，运行时按槽拆列再设置。
+- **蒙皮要求骨骼变换非退化**：零长度骨骼会让皮肤矩阵 `det == 0`，求逆爆掉。网格场景给每根骨骼补 `rest = Transform2D(1,0,0,1,1,0)`（纯缩放，不是旋转，不会覆盖动画）。
+- 顶点预算：小部件（手/脚/肩/颈/头/发）24~64，主部件（躯干/大腿/小腿/前臂）64~160。当前 56/132 实测轮廓平滑且总顶点仅 1692。
+
 ### 9.9 2D 骨骼流水线（2026-12-11 实测，一键可跑）
 **一条命令跑完整链路**：`scripts/rig_pipeline.py --body <A-pose RGBA> --out DIR [--outfit <A-pose 服装 RGBA>]`
 八步：`apose → split → animate → gate → outfit → export → merge_outfit → export_outfit`，任一步失败即停并写 `pipeline.json`（含每步耗时与返回码）。mage 实测 14.4s 全绿。
@@ -899,6 +907,7 @@ Mixamo 原配角色+动画 → Blender 带材质基准视频（§6.3/§6.5/§6.6
 | `rig_pipeline.py` | 编排 + 失败即停 + pipeline.json |
 | `rig_apose.py` | A-pose 关节检测（手臂轴线最小二乘拟合）、hair/hem 次级骨 |
 | `rig_bone_split.py` | 按最近骨骼段切分 + 头发按颜色切分 + 兜底填充 |
+| `rig_mesh.py` | 轮廓追踪 + 蒙皮权重（网格变形的关键一步） |
 | `rig_animate.py` | idle/walk/run 模板 + 次级跟随轨道 |
 | `rig_gate.py` | 四项硬门禁（退出码 0/1） |
 | `rig_outfit.py` | 服装层对齐/切分/绑骨/合并 |

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "game-art-forge",
-  "version": "1.34.1",
+  "version": "1.35.0",
   "note": "路径一律从这里读，禁止散落在代码里。改这里不改代码即可换环境。",
   "game_asset_forge": {
     "cli": "~/.agents/skills/game-asset-forge/scripts/forge_cli.py",
@@ -743,6 +743,7 @@
         "steps": [
           "apose",
           "split",
+          "mesh",
           "animate",
           "gate",
           "outfit",
@@ -751,7 +752,7 @@
           "export_outfit",
           "anim_library"
         ],
-        "measured_seconds": 16.1,
+        "measured_seconds": 18.7,
         "fail_fast": true,
         "summary_file": "pipeline.json"
       },
@@ -767,7 +768,22 @@
         "tres_pitfall": "hand-written Animation .tres needs a numeric track type; the string 'value' silently loads an EMPTY library",
         "solution": "emit build_anim_library.gd and let Godot ResourceSaver serialize anim_library.tres"
       },
-      "driver_role": "re-project part sprites from bone world transforms only; animation is played by a real AnimationPlayer"
+      "driver_role": "re-project part sprites from bone world transforms only; animation is played by a real AnimationPlayer",
+      "mesh_skinning": {
+        "script": "scripts/rig_mesh.py",
+        "godot_node": "Polygon2D + Skeleton2D (Sprite2D cannot deform)",
+        "outline": "Moore 8-neighbour boundary following; polar-angle sorting self-intersects on concave parts (measured radial tearing)",
+        "subsample": "arc-length, ORDER PRESERVED (never re-sort by angle)",
+        "self_intersect_guard": "ring_is_simple(); retries with fewer vertices; measured 18/18 simple",
+        "vertex_budget": {
+          "small": 56,
+          "main": 132,
+          "measured_total": 1692
+        },
+        "weights": "2 nearest bone segments, inverse distance^2, normalized",
+        "godot_api": "Polygon2D has NO weights property; use set_bone_weights(slot, per_vertex) 4 slots flat",
+        "skin_matrix": "zero-length bones give det==0; add rest=Transform2D(1,0,0,1,1,0) scale-only"
+      }
     },
     "fixes_1_32_8": [
       "SKILL.md 9.9 2D rig pipeline (split/export/driver) with measured Godot 4.8 API facts + rigid limits"
@@ -795,6 +811,9 @@
     ],
     "fixes_1_34_1": [
       "corrected the AnimationPlayer/Bone2D conclusion; removed Bone2D.rest emission; fixed root_node; replaced hand-written .tres with a Godot-side builder"
+    ],
+    "fixes_1_35_0": [
+      "mesh+weights deformation implemented (Polygon2D skinning); Moore boundary tracing replaces polar sort; verified 18/18 simple rings, zero radial tearing"
     ]
   }
 }

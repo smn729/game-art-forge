@@ -156,6 +156,8 @@ def main(argv=None) -> int:
     ap.add_argument("--append", action="store_true",
                     help="append sprites to an existing .tscn instead of rewriting it")
     ap.add_argument("--z-index", type=int, default=0)
+    ap.add_argument("--mesh", default=None,
+                    help="mesh.json; emit skinned Polygon2D instead of Sprite2D")
     args = ap.parse_args(argv)
 
     rig = json.load(open(args.rig, encoding="utf-8"))
@@ -172,6 +174,13 @@ def main(argv=None) -> int:
         print("APPENDED", len(rig.get("parts", [])), "outfit sprites")
         print("TSCN_OK", args.out)
         return 0
+    if args.mesh and os.path.exists(args.mesh):
+        tscn = build_mesh_tscn(rig, args.parts, args.mesh, args.name)
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(tscn)
+        print("MESH_TSCN_OK", args.out)
+        return 0
     tscn = build_tscn(rig, args.parts, args.name, None)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
@@ -179,6 +188,102 @@ def main(argv=None) -> int:
     print("BONES", len(rig["bones"]), "PARTS", len(rig.get("parts", [])))
     print("TSCN_OK", args.out)
     return 0
+
+
+
+
+def build_mesh_tscn(rig: dict, parts_dir: str, mesh_path: str, name: str) -> str:
+    """Emit a scene with skinned Polygon2D parts.
+
+    Polygon2D is the only 2D node in Godot 4.8 that deforms per-vertex from a
+    Skeleton2D: `skeleton` names the Skeleton2D node, `bones` lists bone indices
+    (matching Skeleton2D's internal bone order), and `weights` holds one float
+    per vertex per bone. Sprite2D cannot do this.
+    """
+    mesh = json.load(open(mesh_path, encoding="utf-8"))
+    bones = {b["name"]: b for b in rig["bones"]}
+    order = []
+    pending = [b["name"] for b in rig["bones"]]
+    while pending:
+        for n in list(pending):
+            par = bones[n]["parent"]
+            if par is None or par in order:
+                order.append(n)
+                pending.remove(n)
+                break
+        else:
+            raise ValueError("cycle in bone hierarchy")
+
+    # mesh.json is the source of truth for which parts exist; the res:// path in
+    # parts_dir is a Godot path, not a filesystem path, so do not test it here.
+    parts = sorted(mesh["parts"].keys())
+    lines = ['[gd_scene load_steps=%d format=3]' % (len(parts) + 3), ""]
+    lines.append('[ext_resource type="AnimationLibrary" path="res://anim_library.tres" id="99_anim"]')
+    for i, part in enumerate(parts, 1):
+        lines.append('[ext_resource type="Texture2D" path="res://%s/%s.png" id="%d_%s"]'
+                     % (parts_dir, part, i, part))
+    lines.append("")
+    lines.append('[node name="%s" type="Node2D"]' % name)
+    lines.append("")
+    lines.append('[node name="Skeleton2D" type="Skeleton2D" parent="."]')
+    lines.append("")
+    for n in order:
+        b = bones[n]
+        parent = b["parent"]
+        if parent is None:
+            lines.append('[node name="%s" type="Bone2D" parent="Skeleton2D"]' % n)
+            rel = (b["x"], b["y"])
+        else:
+            chain = []
+            cur = parent
+            while cur is not None:
+                chain.append(cur)
+                cur = bones[cur]["parent"]
+            chain.reverse()
+            lines.append('[node name="%s" type="Bone2D" parent="Skeleton2D/%s"]'
+                         % (n, "/".join(chain)))
+            rel = (b["x"] - bones[parent]["x"], b["y"] - bones[parent]["y"])
+        lines.append("position = Vector2(%d, %d)" % rel)
+        # A zero-length bone gives det==0 in the skin matrix. Leaf bones get a
+        # tiny non-degenerate rest so inversion is safe; this is NOT a rotation
+        # rest (that would override animation), just a scale.
+        lines.append("rest = Transform2D(1, 0, 0, 1, 1, 0)")
+        lines.append("")
+
+    lines.append('[node name="Parts" type="Node2D" parent="."]')
+    lines.append("")
+    bone_names = mesh["bones"]
+    for i, part in enumerate(parts, 1):
+        info = mesh["parts"][part]
+        lines.append('[node name="%s" type="Polygon2D" parent="Parts"]' % part)
+        lines.append('texture = ExtResource("%d_%s")' % (i, part))
+        lines.append('skeleton = NodePath("../Skeleton2D")')
+        lines.append("polygon = PackedVector2Array(%s)" % ", ".join(
+            "%d, %d" % (x, y) for x, y in info["polygon"]))
+        lines.append("uv = PackedVector2Array(%s)" % ", ".join(
+            "%d, %d" % (x, y) for x, y in info["uv"]))
+        # Polygon2D expects exactly 4 bone slots per vertex, flat-packed.
+        flat_bones = []
+        flat_weights = []
+        for bi, ws in zip(info["bones"], info["weights"]):
+            slots = list(bi) + [0] * (4 - len(bi))
+            wts = list(ws) + [0.0] * (4 - len(ws))
+            flat_bones.extend(slots[:4])
+            flat_weights.extend(wts[:4])
+        lines.append("bones = PackedInt32Array(%s)" % ", ".join(
+            str(b) for b in flat_bones))
+        # weights are applied at runtime: Polygon2D has no `weights` property in
+        # 4.8, only set_bone_weights(). Stored in metadata for the binder.
+        lines.append('metadata/skin_weights = PackedFloat32Array(%s)' % ", ".join(
+            "%.4f" % w for w in flat_weights))
+        lines.append("")
+    lines.append('[node name="AnimationPlayer" type="AnimationPlayer" parent="."]')
+    lines.append('root_node = NodePath(".")')
+    lines.append("libraries = {")
+    lines.append('"": ExtResource("99_anim")')
+    lines.append("}")
+    lines.append("")
+    return "\n".join(lines) + "\n"
 
 
 def build_outfit_block(rig: dict, parts_dir: str, existing: str,
